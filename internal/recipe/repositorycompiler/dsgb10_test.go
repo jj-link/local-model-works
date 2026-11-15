@@ -110,11 +110,12 @@ func TestDSGB10PinnedCompiler(t *testing.T) {
 	}
 	// The reviewed edits remove upstream's key-file requirement, add the
 	// front-end's live token counter, cancel abandoned non-streaming requests,
-	// keep only the newest images of a request and make an ending request
-	// pause its batch, and nothing else.
-	if len(upstream.Configuration) != 4 || upstream.Configuration[0].Path != "engine/server/service.sh" ||
+	// keep only the newest images of a request, reuse kept sessions for
+	// requests with images and make an ending request pause its batch, and
+	// nothing else.
+	if len(upstream.Configuration) != 5 || upstream.Configuration[0].Path != "engine/server/service.sh" ||
 		upstream.Configuration[1].Path != dsgb10GateSource || upstream.Configuration[2].Path != dsgb10ServerSource ||
-		upstream.Configuration[3].Path != dsgb10ServeSource {
+		upstream.Configuration[3].Path != dsgb10ServeSource || upstream.Configuration[4].Path != dsgb10SessionSource {
 		t.Fatalf("unexpected source configuration: %+v", upstream.Configuration)
 	}
 	original, err := dsgb10Fixture("engine/server/service.sh")
@@ -163,6 +164,14 @@ func TestDSGB10PinnedCompiler(t *testing.T) {
 			dsgb10ReviewedNonStreaming,
 			"}\n\n" + dsgb10KeepNewestImages + "pub fn prepare(",
 			"neutralize_image_placeholder);\n" + dsgb10KeepNewestImagesCall + "\n    // tools",
+			dsgb10ReviewedStartImages,
+		},
+		4: {
+			"pub struct ImageKey {",
+			"fn fold_images(ids: &[u32], images: &[ImageKey]) -> Option<Vec<u32>> {",
+			"pub fn plan_with_images(",
+			"s.next_images = images.to_vec();",
+			"s.images = images;",
 		},
 	} {
 		original, err := dsgb10Fixture(upstream.Configuration[i].Path)
@@ -179,25 +188,38 @@ func TestDSGB10PinnedCompiler(t *testing.T) {
 				t.Fatalf("%s lacks the edit %q", upstream.Configuration[i].Path, snippet)
 			}
 		}
+		// Replacements are the non-streaming answer and the image reuse edits;
+		// every other edit inserts.
+		reviewed := map[string]string{dsgb10NonStreaming: dsgb10ReviewedNonStreaming}
+		wantReplaced := 0
+		if upstream.Configuration[i].Path == dsgb10ServerSource {
+			wantReplaced++
+		}
+		for _, edit := range dsgb10ImageReuseEdits {
+			if edit.path == upstream.Configuration[i].Path {
+				reviewed[edit.pinned] = edit.reviewed
+				wantReplaced++
+			}
+		}
 		replaced := 0
 		for _, edit := range resolved[i].Edits {
-			// Only the non-streaming answer is replaced; every other edit inserts.
 			if edit.Start != edit.End {
-				if string(original[edit.Start:edit.End]) != dsgb10NonStreaming || edit.Replacement != dsgb10ReviewedNonStreaming {
+				if want, ok := reviewed[string(original[edit.Start:edit.End])]; !ok || edit.Replacement != want {
 					t.Fatalf("%s: unexpected replacement of %q", upstream.Configuration[i].Path, original[edit.Start:edit.End])
 				}
 				replaced++
 			}
 			added += len(edit.Replacement) - (edit.End - edit.Start)
 		}
-		if want := map[int]int{1: 0, 2: 1}[i]; replaced != want {
-			t.Fatalf("%s: %d replacements, want %d", upstream.Configuration[i].Path, replaced, want)
+		if replaced != wantReplaced {
+			t.Fatalf("%s: %d replacements, want %d", upstream.Configuration[i].Path, replaced, wantReplaced)
 		}
 		if len(patched) != len(original)+added {
 			t.Fatalf("%s changed more than the reviewed edits", upstream.Configuration[i].Path)
 		}
 	}
-	// The engine's batch pause rule: a request that ends pauses its batch.
+	// The engine: a request that ends pauses its batch, and sessions with
+	// images are reused only up to their first image span that differs.
 	original, err = dsgb10Fixture(dsgb10ServeSource)
 	if err != nil {
 		t.Fatal(err)
@@ -209,8 +231,18 @@ func TestDSGB10PinnedCompiler(t *testing.T) {
 	if strings.Contains(string(patched), dsgb10PauseRule) || !strings.Contains(string(patched), dsgb10PauseNote+"      "+dsgb10ReviewedPauseRule) {
 		t.Fatal("the batch pause rule was not replaced by the reviewed one")
 	}
-	if len(patched) != len(original)+len(dsgb10PauseNote)+len(dsgb10ReviewedPauseRule)-len(dsgb10PauseRule) {
-		t.Fatal("serve.cpp changed more than the pause rule")
+	grown := len(dsgb10PauseNote) + len(dsgb10ReviewedPauseRule) - len(dsgb10PauseRule)
+	for _, edit := range dsgb10ImageReuseEdits {
+		if edit.path != dsgb10ServeSource {
+			continue
+		}
+		if !strings.Contains(string(patched), edit.reviewed) {
+			t.Fatalf("serve.cpp lacks the image reuse edit %q", firstLine(edit.reviewed))
+		}
+		grown += len(edit.reviewed) - len(edit.pinned)
+	}
+	if len(patched) != len(original)+grown {
+		t.Fatal("serve.cpp changed more than the pause rule and the image reuse edits")
 	}
 }
 
@@ -225,6 +257,9 @@ func TestDSGB10RejectsChangedLifecycle(t *testing.T) {
 		"gate status reworded":      {"frontend/src/gate.rs", `refused {}",`, `rejected {}",`},
 		"batch pause rule changed":  {"engine/server/serve.cpp", `(ends || admissible())`, `(admissible() || ends)`},
 		"image anchor moved":        {"frontend/src/server.rs", "    messages.iter_mut().for_each(crate::encoding::neutralize_image_placeholder);\n", "    messages.iter_mut().for_each(encoding::neutralize_image_placeholder);\n"},
+		"session matching changed":  {"frontend/src/session.rs", "let n = common_prefix(text.as_bytes(), s.text.as_bytes());", "let n = common_prefix(s.text.as_bytes(), text.as_bytes());"},
+		"engine prefix changed":     {"engine/server/serve.cpp", "std::min(lcp(src->hist, prompt), n - 1)", "std::min(lcp(prompt, src->hist), n - 1)"},
+		"image start changed":       {"frontend/src/server.rs", "session {session_id} (not kept)", "session {session_id}"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			source := dsgb10Source(t)

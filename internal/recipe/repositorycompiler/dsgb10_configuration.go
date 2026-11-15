@@ -380,6 +380,379 @@ func (c *configurationCollector) dsgb10ImageWindow(readSource func(string) ([]by
 	return nil
 }
 
+// dsgb10SessionSource is dsfront's session table, which matches a request to
+// the session it continues.
+const dsgb10SessionSource = "frontend/src/session.rs"
+
+const dsgb10SessionImages = `    t_used: u64,
+    /// LMW: its text's images, one per image placeholder in order (empty: a text session), and those
+    /// of the request in flight on it, which finish makes its own.
+    images: Vec<ImageKey>,
+    next_images: Vec<ImageKey>,
+}
+
+/// LMW: an image of a prompt, by the encoder's hash of its bytes and its span's rows. Two prompts share
+/// an image only when both match; hash 0 is unknown and matches nothing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ImageKey {
+    pub hash: u64,
+    pub rows: u32,
+}
+
+pub struct Plan {
+`
+
+const dsgb10SessionImageFns = `/// LMW: shared, the bytes a prompt's text has in common with a session's text, cut at the first image
+/// placeholder whose image is not the session's. The texts are the same up to shared, so their
+/// placeholders there pair up in order.
+fn image_prefix(text: &str, images: &[ImageKey], theirs: &[ImageKey], shared: usize) -> usize {
+    if images.is_empty() && theirs.is_empty() {
+        return shared; // neither text has an image placeholder (request text is neutralized)
+    }
+    let mut end = shared;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    for (k, (i, _)) in text[..end].match_indices(crate::encoding::IMAGE_PLACEHOLDER).enumerate() {
+        match (images.get(k), theirs.get(k)) {
+            (Some(a), Some(t)) if a == t && a.hash != 0 => {}
+            _ => return i,
+        }
+    }
+    shared
+}
+
+/// LMW: prompt ids as the engine was sent them, each image's span of placeholder ids folded back into
+/// one placeholder id; None when they do not hold the images' spans.
+fn fold_images(ids: &[u32], images: &[ImageKey]) -> Option<Vec<u32>> {
+    let ph = crate::vision::IMAGE_TOKEN_ID;
+    let mut out = Vec::with_capacity(ids.len());
+    let (mut i, mut k) = (0, 0);
+    while i < ids.len() {
+        if ids[i] != ph {
+            out.push(ids[i]);
+            i += 1;
+            continue;
+        }
+        let rows = images.get(k)?.rows as usize;
+        if rows == 0 || i + rows > ids.len() || ids[i..i + rows].iter().any(|&t| t != ph) {
+            return None;
+        }
+        out.push(ph);
+        i += rows;
+        k += 1;
+    }
+    (k == images.len()).then_some(out)
+}
+
+fn unix_now() -> u64 {
+`
+
+const dsgb10SessionPlan = `    pub fn plan(&mut self, text: &str, tok: &Tokenizer, threads: usize) -> (Plan, Vec<u64>) {
+        self.plan_with_images(text, &[], tok, threads)
+    }
+
+    /// LMW: plan for a prompt with images, one per image placeholder in order. A session's text counts
+    /// as shared only up to the first placeholder whose image differs. The plan's ids hold one
+    /// placeholder id per image.
+    pub fn plan_with_images(&mut self, text: &str, images: &[ImageKey], tok: &Tokenizer, threads: usize) -> (Plan, Vec<u64>) {
+        self.clock += 1;
+        let mut top: Option<(u64, usize)> = None;
+        for (&id, s) in &self.sessions {
+            let n = image_prefix(text, images, &s.images, common_prefix(text.as_bytes(), s.text.as_bytes()));
+`
+
+const dsgb10SessionFinish = `    pub fn finish(&mut self, session_id: u64, prompt_text: &str, prompt_ids: &[u32], generated: &[u32], tok: &Tokenizer) {
+        // LMW: a prompt with images went to the engine with each placeholder expanded into its span
+        let images = match self.sessions.get_mut(&session_id) {
+            Some(s) => std::mem::take(&mut s.next_images),
+            None => return,
+        };
+        let folded = if images.is_empty() { None } else { fold_images(prompt_ids, &images) };
+        if !images.is_empty() && folded.is_none() {
+            self.sessions.remove(&session_id);
+            return;
+        }
+        let prompt_ids = folded.as_deref().unwrap_or(prompt_ids);
+        let Some(s) = self.sessions.get_mut(&session_id) else { return };
+`
+
+// dsgb10StartImages is upstream's start of a request with images: a session
+// of its own that the engine frees at its end and the session table never sees.
+const dsgb10StartImages = `/// A request with images (docs/vision.md): its images through the encoder, the placeholders expanded into
+/// their spans, and a session of its own that the engine frees at the end (no KEEP) and the text table
+/// never sees, so text requests' prefix reuse is untouched.
+async fn start_images(app: &Arc<App>, p: &Prepared, pass: Pass, info: crate::protocol::HelloEngine) -> Result<Gen, ApiError> {
+    let bad = |msg: String| ApiError(StatusCode::BAD_REQUEST, "invalid_request_error".into(), msg);
+    let Some(addr) = app.cfg.vision_addr.clone() else {
+        return Err(bad("image, audio and video input are not supported".into()));
+    };
+    let enc = crate::vision::encode(&addr, &p.images, Duration::from_secs(90)).await.map_err(|e| {
+        if e.starts_with("cannot read") { bad(e) } else { ApiError(StatusCode::SERVICE_UNAVAILABLE, "server_error".into(), e) }
+    })?;
+    let ids = {
+        let (app2, text) = (app.clone(), p.prompt.clone());
+        tokio::task::spawn_blocking(move || app2.tok.encode_parallel(&text, app2.cfg.tokenize_threads))
+            .await
+            .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "server_error".into(), e.to_string()))?
+    };
+    let (ids, starts) = crate::vision::expand(&ids, &enc.rows).map_err(bad)?;
+    let ctx = info.max_context as usize;
+    if ids.len() >= ctx {
+        return Err(bad(format!("the prompt is {} tokens with its images; the context window is {ctx}", ids.len())));
+    }
+    let max_new = (p.max_tokens as usize).min(ctx - ids.len()) as u32;
+    let mut stop_ids = p.stop_ids.clone();
+    if !p.ignore_eos {
+        stop_ids.push(info.eos_id);
+    }
+    let session_id = (1u64 << 63) | u64::from_str_radix(&app.random_hex(15), 16).unwrap_or(1);
+    let submit = Submit {
+        req_id: 0,
+        session_id,
+        base_session_id: 0,
+        seed: p.seed.unwrap_or(0),
+        temperature: p.temperature,
+        top_p: p.top_p,
+        top_k: p.top_k,
+        max_new_tokens: max_new,
+        flags: crate::protocol::FLAG_IMAGES | if p.seed.is_some() { FLAG_SEED } else { 0 },
+        n_top_logprobs: 0,
+        prefix_hint: 0,
+        stop_ids: stop_ids.clone(),
+        prompt: ids.clone(),
+        images: Some(crate::vision::payload(&starts, &enc)),
+    };
+    let (req_id, rx) = app.engine.submit(submit).map_err(|e| ApiError(StatusCode::SERVICE_UNAVAILABLE, "server_error".into(), e))?;
+    eprintln!(
+        "req {req_id} images: {} ({} rows), encoder {:.0} ms; prompt {} ids; session {session_id} (not kept)",
+        enc.rows.len(),
+        enc.rows.iter().sum::<u32>(),
+        enc.ms,
+        ids.len()
+    );
+    Ok(Gen {
+        app: app.clone(),
+        _pass: pass,
+        req_id,
+        session_id,
+        prompt_text: p.prompt.clone(),
+        prompt_ids: ids,
+`
+
+// dsgb10ReviewedStartImages matches the request in the session table, capped
+// at its first image that differs, and keeps its session on the engine.
+const dsgb10ReviewedStartImages = `/// A request with images (docs/vision.md): its images through the encoder, the placeholders expanded into
+/// their spans. LMW: the session table matches it as it does a text request, but only up to the first image
+/// that differs (session::ImageKey), and the engine keeps the session for the next turn.
+async fn start_images(app: &Arc<App>, p: &Prepared, pass: Pass, info: crate::protocol::HelloEngine) -> Result<Gen, ApiError> {
+    let bad = |msg: String| ApiError(StatusCode::BAD_REQUEST, "invalid_request_error".into(), msg);
+    let Some(addr) = app.cfg.vision_addr.clone() else {
+        return Err(bad("image, audio and video input are not supported".into()));
+    };
+    let enc = crate::vision::encode(&addr, &p.images, Duration::from_secs(90)).await.map_err(|e| {
+        if e.starts_with("cannot read") { bad(e) } else { ApiError(StatusCode::SERVICE_UNAVAILABLE, "server_error".into(), e) }
+    })?;
+    let keys: Vec<crate::session::ImageKey> =
+        enc.rows.iter().zip(&enc.hashes).map(|(&rows, &hash)| crate::session::ImageKey { hash, rows }).collect();
+    let (plan, released) = {
+        let (app2, text, keys) = (app.clone(), p.prompt.clone(), keys.clone());
+        tokio::task::spawn_blocking(move || {
+            let mut t = app2.sessions.lock().unwrap();
+            t.plan_with_images(&text, &keys, &app2.tok, app2.cfg.tokenize_threads)
+        })
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "server_error".into(), e.to_string()))?
+    };
+    for s in released {
+        app.engine.release(s);
+    }
+    let fail = |e: ApiError| {
+        app.sessions.lock().unwrap().abandon(plan.session_id);
+        Err(e)
+    };
+    let (ids, starts) = match crate::vision::expand(&plan.ids, &enc.rows) {
+        Ok(x) => x,
+        Err(e) => return fail(bad(e)),
+    };
+    let ctx = info.max_context as usize;
+    if ids.len() >= ctx {
+        return fail(bad(format!("the prompt is {} tokens with its images; the context window is {ctx}", ids.len())));
+    }
+    let max_new = (p.max_tokens as usize).min(ctx - ids.len()) as u32;
+    let mut stop_ids = p.stop_ids.clone();
+    if !p.ignore_eos {
+        stop_ids.push(info.eos_id);
+    }
+    // the reused ids as the engine holds them: each image placeholder among them is its span's rows
+    let reused = plan.reused
+        + plan.ids[..plan.reused].iter().filter(|&&t| t == crate::vision::IMAGE_TOKEN_ID).zip(&enc.rows).map(|(_, &r)| r as usize - 1).sum::<usize>();
+    let submit = Submit {
+        req_id: 0,
+        session_id: plan.session_id,
+        base_session_id: plan.base_session_id,
+        seed: p.seed.unwrap_or(0),
+        temperature: p.temperature,
+        top_p: p.top_p,
+        top_k: p.top_k,
+        max_new_tokens: max_new,
+        flags: FLAG_KEEP | crate::protocol::FLAG_IMAGES | if p.seed.is_some() { FLAG_SEED } else { 0 },
+        n_top_logprobs: 0,
+        prefix_hint: reused as u32,
+        stop_ids: stop_ids.clone(),
+        prompt: ids.clone(),
+        images: Some(crate::vision::payload(&starts, &enc)),
+    };
+    let (req_id, rx) = match app.engine.submit(submit) {
+        Ok(x) => x,
+        Err(e) => return fail(ApiError(StatusCode::SERVICE_UNAVAILABLE, "server_error".into(), e)),
+    };
+    eprintln!(
+        "req {req_id} images: {} ({} rows), encoder {:.0} ms; prompt {} ids; plan: {}",
+        enc.rows.len(),
+        enc.rows.iter().sum::<u32>(),
+        enc.ms,
+        ids.len(),
+        plan.describe(p.prompt.len())
+    );
+    Ok(Gen {
+        app: app.clone(),
+        _pass: pass,
+        req_id,
+        session_id: plan.session_id,
+        prompt_text: p.prompt.clone(),
+        prompt_ids: ids,
+`
+
+const dsgb10ImagePrefix = `  while (i < n && a[i] == b[i]) ++i;
+  return (int)i;
+}
+
+// LMW: a common prefix p of a session's history and a prompt, cut at the first image span of either that
+// the other does not hold at the same place with the same rows and hash (hash 0 matches nothing). Every
+// image position holds the same id, so the ids alone cannot tell two images apart.
+int image_prefix(const std::vector<fe::ImageSpan>& a, const std::vector<fe::ImageSpan>& b, int p) {
+  auto held = [](const std::vector<fe::ImageSpan>& v, const fe::ImageSpan& s) {
+    for (const fe::ImageSpan& x : v)
+      if (s.hash != 0 && x.start == s.start && x.rows == s.rows && x.hash == s.hash) return true;
+    return false;
+  };
+  for (const fe::ImageSpan& s : a)
+    if ((int)s.start < p && !held(b, s)) p = (int)s.start;
+  for (const fe::ImageSpan& s : b)
+    if ((int)s.start < p && !held(a, s)) p = (int)s.start;
+  return p;
+}
+`
+
+const dsgb10SendImages = `  // Vision: rq's spans and rows to every rank (kCmdImages), for the prefill chunks that follow.
+  void images(const Request& rq) {
+    const double t0 = now_s();
+    Cmd c{};
+    c.op = kCmdImages;
+    c.n = (int)rq.spans.size();
+    issue(c);
+    std::vector<int32_t> lh(2 * rq.spans.size());
+    for (size_t i = 0; i < rq.spans.size(); ++i)
+      lh[i] = (int32_t)rq.spans[i].start, lh[rq.spans.size() + i] = (int32_t)(rq.spans[i].start + rq.spans[i].rows);
+    bcast_payload(ring_, lh.data(), lh.size() * 4, 0);
+    std::vector<uint16_t> rows(rq.img);
+    bcast_payload(ring_, rows.data(), rows.size() * 2, 0);
+    m_.set_images(c.n, lh.data(), lh.data() + c.n, rows.data());
+    std::printf("serve: req %llu images: %d spans, %zu rows, sent to every rank in %.1f ms\n",
+                (unsigned long long)rq.h.req_id, c.n, rows.size() / fe::kImageDim, 1e3 * (now_s() - t0));
+  }
+`
+
+const dsgb10ReviewedSendImages = `  // Vision: rq's spans and rows to every rank (kCmdImages), for the prefill chunks that follow. LMW: only
+  // the spans that end after q, the first position this run computes; the state holds those before it.
+  void images(const Request& rq, int q) {
+    size_t i0 = 0, skip = 0;
+    for (; i0 < rq.spans.size() && (int)(rq.spans[i0].start + rq.spans[i0].rows) <= q; ++i0) skip += rq.spans[i0].rows;
+    const int n = (int)(rq.spans.size() - i0);
+    if (n == 0) return;
+    const double t0 = now_s();
+    Cmd c{};
+    c.op = kCmdImages;
+    c.n = n;
+    issue(c);
+    std::vector<int32_t> lh(2 * n);
+    for (int i = 0; i < n; ++i)
+      lh[i] = (int32_t)rq.spans[i0 + i].start, lh[n + i] = (int32_t)(rq.spans[i0 + i].start + rq.spans[i0 + i].rows);
+    bcast_payload(ring_, lh.data(), lh.size() * 4, 0);
+    std::vector<uint16_t> rows(rq.img.begin() + skip * fe::kImageDim, rq.img.end());
+    bcast_payload(ring_, rows.data(), rows.size() * 2, 0);
+    m_.set_images(c.n, lh.data(), lh.data() + c.n, rows.data());
+    std::printf("serve: req %llu images: %d of %zu spans, %zu rows, sent to every rank in %.1f ms\n",
+                (unsigned long long)rq.h.req_id, c.n, rq.spans.size(), rows.size() / fe::kImageDim, 1e3 * (now_s() - t0));
+  }
+`
+
+// dsgb10ImageReuseEdits let a request with images reuse a kept session's state
+// up to its first image that differs. Upstream gives every request with images
+// a session of its own that is not kept, so an agent that sends screenshots
+// prefills its whole conversation on every turn. dsfront's session table
+// records each session's images (the encoder's hash of the bytes and the
+// span's rows) and counts text as shared only up to the first placeholder
+// whose image differs; the engine keeps the session. The engine's sessions
+// record their image spans, and a session's common prefix with a prompt ends
+// at the first span either side does not hold with the same rows and hash,
+// since every image position holds the same id. Only the image rows after the
+// run's restart point go to the ranks.
+var dsgb10ImageReuseEdits = []struct{ path, pinned, reviewed string }{
+	{dsgb10SessionSource, "    t_used: u64,\n}\n\npub struct Plan {\n", dsgb10SessionImages},
+	{dsgb10SessionSource, "fn unix_now() -> u64 {\n", dsgb10SessionImageFns},
+	{dsgb10SessionSource, "            if s.busy || now.saturating_sub(s.t_used) > max_age_s {\n",
+		"            // LMW: the file has no images; a session with images is left out (it starts cold after a restart)\n" +
+			"            if s.busy || now.saturating_sub(s.t_used) > max_age_s || !s.images.is_empty() {\n"},
+	{dsgb10SessionSource, "busy: false, last_used, t_used });\n", "busy: false, last_used, t_used, images: Vec::new(), next_images: Vec::new() });\n"},
+	{dsgb10SessionSource, "    pub fn plan(&mut self, text: &str, tok: &Tokenizer, threads: usize) -> (Plan, Vec<u64>) {\n" +
+		"        self.clock += 1;\n        let mut top: Option<(u64, usize)> = None;\n        for (&id, s) in &self.sessions {\n" +
+		"            let n = common_prefix(text.as_bytes(), s.text.as_bytes());\n", dsgb10SessionPlan},
+	{dsgb10SessionSource, "            t_used: 0,\n        });\n        s.busy = true;\n        s.last_used = clock;\n        s.t_used = unix_now();\n",
+		"            t_used: 0,\n            images: Vec::new(),\n            next_images: Vec::new(),\n        });\n" +
+			"        s.busy = true;\n        s.last_used = clock;\n        s.t_used = unix_now();\n        s.next_images = images.to_vec();\n"},
+	{dsgb10SessionSource, "    pub fn finish(&mut self, session_id: u64, prompt_text: &str, prompt_ids: &[u32], generated: &[u32], tok: &Tokenizer) {\n" +
+		"        let Some(s) = self.sessions.get_mut(&session_id) else { return };\n", dsgb10SessionFinish},
+	{dsgb10SessionSource, "        s.prompt_len = prompt_text.len();\n", "        s.prompt_len = prompt_text.len();\n        s.images = images;\n"},
+	{dsgb10ServerSource, dsgb10StartImages, dsgb10ReviewedStartImages},
+	{dsgb10ServeSource, "  std::vector<int32_t> hist;   // the tokens whose state the session holds: positions [0, size)\n",
+		"  std::vector<int32_t> hist;   // the tokens whose state the session holds: positions [0, size)\n" +
+			"  std::vector<fe::ImageSpan> spans;  // LMW: the image spans of hist's last prompt (none: a kept session's)\n"},
+	{dsgb10ServeSource, "  while (i < n && a[i] == b[i]) ++i;\n  return (int)i;\n}\n", dsgb10ImagePrefix},
+	{dsgb10ServeSource, "    const int p = src ? std::min(lcp(src->hist, prompt), n - 1) : 0;\n",
+		"    const int p = src ? image_prefix(src->spans, f.rq.spans, std::min(lcp(src->hist, prompt), n - 1)) : 0;\n"},
+	{dsgb10ServeSource, "    S->hist.assign(prompt.begin(), prompt.begin() + q);\n",
+		"    S->hist.assign(prompt.begin(), prompt.begin() + q);\n    S->spans = f.rq.spans;  // LMW: the image spans of hist, for image_prefix\n"},
+	{dsgb10ServeSource, "      if (!f.rq.spans.empty()) images(f.rq);\n", "      if (!f.rq.spans.empty()) images(f.rq, q);\n"},
+	{dsgb10ServeSource, dsgb10SendImages, dsgb10ReviewedSendImages},
+}
+
+// dsgb10ImageReuse applies dsgb10ImageReuseEdits. Each pinned block must occur
+// exactly once in its pinned file, or the source is rejected.
+func (c *configurationCollector) dsgb10ImageReuse(readSource func(string) ([]byte, error)) error {
+	for _, edit := range dsgb10ImageReuseEdits {
+		content, err := readSource(edit.path)
+		if err != nil {
+			return layoutError(edit.path, err)
+		}
+		if count := strings.Count(string(content), edit.pinned); count != 1 {
+			return layoutError(edit.path, fmt.Errorf("image reuse block %q occurs %d times, want 1", firstLine(edit.pinned), count))
+		}
+		at := strings.Index(string(content), edit.pinned)
+		configuration := c.configurationFile(content, edit.path)
+		configuration.Edits = append(configuration.Edits, sourceconfig.Edit{
+			Start: at, End: at + len(edit.pinned), Template: edit.reviewed, Format: "literal",
+		})
+	}
+	return nil
+}
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return line
+}
+
 // keyFileGuard matches `[ <test of "$KEY"> ] || die ...`.
 func keyFileGuard(stmt *syntax.Stmt) bool {
 	or, ok := stmt.Cmd.(*syntax.BinaryCmd)
