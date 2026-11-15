@@ -32,7 +32,7 @@ type upstreamRequest struct {
 	SourceParent string            `json:"sourceParent,omitempty"`
 }
 
-// RunUpstreamWorker handles the private durable supervisor mode of lmw-agent.
+// RunUpstreamWorker handles the private durable supervisor mode of lmw-node.
 // The worker is detached from the control session, never from its installation
 // record, and writes its outcome before exiting. Other arguments are untouched.
 func RunUpstreamWorker(args []string) (bool, error) {

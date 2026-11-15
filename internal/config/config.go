@@ -13,7 +13,7 @@ import (
 
 const (
 	EnvHTTPAddr  = "LMW_HTTP_ADDR"
-	EnvAgentAddr = "LMW_AGENT_ADDR"
+	EnvNodeAddr = "LMW_NODE_ADDR"
 	EnvPeerAddr  = "LMW_PEER_ADDR"
 	// EnvPeerAdvertise is the routable host:port a remote source dials;
 	// empty falls back to PeerAddr when it names an explicit host.
@@ -24,37 +24,37 @@ const (
 	EnvSessionTTL             = "LMW_SESSION_TTL"
 	EnvPublicOrigin           = "LMW_PUBLIC_ORIGIN"
 	EnvCodexBinary            = "LMW_CODEX_BINARY"
-	EnvPublicAgentURL         = "LMW_PUBLIC_AGENT_URL"
-	EnvAgentServer            = "LMW_AGENT_SERVER"
-	EnvAgentCASha256          = "LMW_AGENT_CA_SHA256"
-	EnvAgentToken             = "LMW_AGENT_TOKEN"
-	EnvAgentStateRoot         = "LMW_AGENT_STATE_ROOT"
-	EnvAgentDockerSock        = "LMW_AGENT_DOCKER_SOCKET"
-	EnvAgentWorkspace         = "LMW_AGENT_WORKSPACE"
-	EnvAgentCacheRoots        = "LMW_AGENT_CACHE_ROOTS"
-	EnvAgentTeleInt           = "LMW_AGENT_TELEMETRY_INTERVAL"
-	EnvAgentUpstreamExecution = "LMW_AGENT_UPSTREAM_EXECUTION"
-	EnvAgentAdvertiseAddress  = "LMW_AGENT_ADVERTISE_ADDRESS"
-	EnvAgentAdvertiseIface    = "LMW_AGENT_ADVERTISE_INTERFACE"
+	EnvPublicNodeURL         = "LMW_PUBLIC_NODE_URL"
+	EnvNodeServer            = "LMW_NODE_SERVER"
+	EnvNodeCASha256          = "LMW_NODE_CA_SHA256"
+	EnvNodeToken             = "LMW_NODE_TOKEN"
+	EnvNodeStateRoot         = "LMW_NODE_STATE_ROOT"
+	EnvNodeDockerSock        = "LMW_NODE_DOCKER_SOCKET"
+	EnvNodeWorkspace         = "LMW_NODE_WORKSPACE"
+	EnvNodeCacheRoots        = "LMW_NODE_CACHE_ROOTS"
+	EnvNodeTeleInt           = "LMW_NODE_TELEMETRY_INTERVAL"
+	EnvNodeUpstreamExecution = "LMW_NODE_UPSTREAM_EXECUTION"
+	EnvNodeAdvertiseAddress  = "LMW_NODE_ADVERTISE_ADDRESS"
+	EnvNodeAdvertiseIface    = "LMW_NODE_ADVERTISE_INTERFACE"
 )
 
 // Server holds controller-plane settings.
 type Server struct {
 	HTTPAddr       string        // browser/CLI listener, default 127.0.0.1:9000
-	AgentAddr      string        // agent mTLS listener, default :9443
+	NodeAddr      string        // agent mTLS listener, default :9443
 	PeerAddr       string        // peer-transfer port hint, default :9444
 	StateRoot      string        // default /var/lib/local-model-works
 	ConfigDir      string        // default /etc/local-model-works
 	SessionTTL     time.Duration // default 12h
 	ServerName     string        // TLS name for the server leaf cert, default localhost
 	PublicOrigin   string        // required HTTPS browser origin, e.g. https://lmw.tailnet.ts.net
-	PublicAgentURL string        // required HTTPS mTLS agent URL, e.g. https://lmw.tailnet.ts.net:9443
+	PublicNodeURL string        // required HTTPS mTLS agent URL, e.g. https://lmw.tailnet.ts.net:9443
 	CodexBinary    string        // native Codex CLI path; default resolves codex from PATH
 
 }
 
-// Agent holds node-agent settings.
-type Agent struct {
+// Node holds node-agent settings.
+type Node struct {
 	ServerURL         string        // controller agent listener, e.g. https://<tailnet>:9443
 	CASha256          string        // pinned CA fingerprint (hex)
 	Token             string        // one-time enrollment token (first run only)
@@ -62,7 +62,7 @@ type Agent struct {
 	PeerAdvertise     string        // routable peer host:port; "" = derive from PeerAddr
 	AdvertiseAddress  string        // explicit serving IP; empty uses inventory address selection
 	AdvertiseIface    string        // interface whose current IPv4 is the serving IP; AdvertiseAddress wins
-	StateRoot         string        // default /var/lib/local-model-works-agent
+	StateRoot         string        // default /var/lib/local-model-works-node
 	DockerSocket      string        // default /var/run/docker.sock
 	Workspace         string        // default <StateRoot>/workspace
 	CacheRoots        []string      // existing model/cache roots reported as placements
@@ -81,14 +81,14 @@ func envStr(key, def string) string {
 func LoadServer() Server {
 	return Server{
 		HTTPAddr:       envStr(EnvHTTPAddr, "127.0.0.1:9000"),
-		AgentAddr:      envStr(EnvAgentAddr, ":9443"),
+		NodeAddr:      envStr(EnvNodeAddr, ":9443"),
 		PeerAddr:       envStr(EnvPeerAddr, ":9444"),
 		StateRoot:      envStr(EnvStateRoot, "/var/lib/local-model-works"),
 		ConfigDir:      envStr(EnvConfigDir, "/etc/local-model-works"),
 		SessionTTL:     sessionTTL(),
 		ServerName:     envStr(EnvServerName, "localhost"),
 		PublicOrigin:   strings.TrimSpace(os.Getenv(EnvPublicOrigin)),
-		PublicAgentURL: strings.TrimSpace(os.Getenv(EnvPublicAgentURL)),
+		PublicNodeURL: strings.TrimSpace(os.Getenv(EnvPublicNodeURL)),
 		CodexBinary:    strings.TrimSpace(envStr(EnvCodexBinary, "codex")),
 	}
 }
@@ -110,22 +110,22 @@ func (s Server) NormalizedPublicOrigin() (string, error) {
 	return "https://" + strings.ToLower(parsed.Host), nil
 }
 
-// NormalizedPublicAgentURL validates the enrollment URL and binds its host to
+// NormalizedPublicNodeURL validates the enrollment URL and binds its host to
 // the certificate identity used by the mTLS agent listener.
-func (s Server) NormalizedPublicAgentURL() (string, error) {
-	if s.PublicAgentURL == "" {
-		return "", fmt.Errorf("%s is required", EnvPublicAgentURL)
+func (s Server) NormalizedPublicNodeURL() (string, error) {
+	if s.PublicNodeURL == "" {
+		return "", fmt.Errorf("%s is required", EnvPublicNodeURL)
 	}
-	parsed, err := url.Parse(s.PublicAgentURL)
+	parsed, err := url.Parse(s.PublicNodeURL)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", EnvPublicAgentURL, err)
+		return "", fmt.Errorf("%s: %w", EnvPublicNodeURL, err)
 	}
 	if parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil ||
 		(parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return "", fmt.Errorf("%s must be an absolute HTTPS URL without a path", EnvPublicAgentURL)
+		return "", fmt.Errorf("%s must be an absolute HTTPS URL without a path", EnvPublicNodeURL)
 	}
 	if !strings.EqualFold(parsed.Hostname(), s.ServerName) {
-		return "", fmt.Errorf("%s hostname must match %s", EnvPublicAgentURL, EnvServerName)
+		return "", fmt.Errorf("%s hostname must match %s", EnvPublicNodeURL, EnvServerName)
 	}
 	return "https://" + strings.ToLower(parsed.Host), nil
 }
@@ -142,42 +142,42 @@ func sessionTTL() time.Duration {
 	return d
 }
 
-// LoadAgent reads node-agent settings.
-func LoadAgent() (Agent, error) {
-	a := Agent{
-		ServerURL:        envStr(EnvAgentServer, ""),
-		CASha256:         envStr(EnvAgentCASha256, ""),
-		Token:            envStr(EnvAgentToken, ""),
+// LoadNode reads node-agent settings.
+func LoadNode() (Node, error) {
+	a := Node{
+		ServerURL:        envStr(EnvNodeServer, ""),
+		CASha256:         envStr(EnvNodeCASha256, ""),
+		Token:            envStr(EnvNodeToken, ""),
 		PeerAddr:         envStr(EnvPeerAddr, ":9444"),
 		PeerAdvertise:    envStr(EnvPeerAdvertise, ""),
-		AdvertiseAddress: envStr(EnvAgentAdvertiseAddress, ""),
-		AdvertiseIface:   envStr(EnvAgentAdvertiseIface, ""),
-		StateRoot:        envStr(EnvAgentStateRoot, "/var/lib/local-model-works-agent"),
-		DockerSocket:     envStr(EnvAgentDockerSock, "/var/run/docker.sock"),
-		Workspace:        envStr(EnvAgentWorkspace, ""),
-		CacheRoots:       splitColonList(os.Getenv(EnvAgentCacheRoots)),
+		AdvertiseAddress: envStr(EnvNodeAdvertiseAddress, ""),
+		AdvertiseIface:   envStr(EnvNodeAdvertiseIface, ""),
+		StateRoot:        envStr(EnvNodeStateRoot, "/var/lib/local-model-works-node"),
+		DockerSocket:     envStr(EnvNodeDockerSock, "/var/run/docker.sock"),
+		Workspace:        envStr(EnvNodeWorkspace, ""),
+		CacheRoots:       splitColonList(os.Getenv(EnvNodeCacheRoots)),
 		TelemetryInt:     time.Second,
 	}
 	if a.AdvertiseAddress != "" {
 		ip := net.ParseIP(a.AdvertiseAddress)
 		if ip == nil || ip.IsLoopback() || !ip.IsGlobalUnicast() {
-			return a, fmt.Errorf("%s: must be a non-loopback unicast IP address", EnvAgentAdvertiseAddress)
+			return a, fmt.Errorf("%s: must be a non-loopback unicast IP address", EnvNodeAdvertiseAddress)
 		}
 	}
-	switch v := os.Getenv(EnvAgentUpstreamExecution); v {
+	switch v := os.Getenv(EnvNodeUpstreamExecution); v {
 	case "", "false":
 	case "true":
 		a.UpstreamExecution = true
 	default:
-		return a, fmt.Errorf("%s: must be true or false, got %q", EnvAgentUpstreamExecution, v)
+		return a, fmt.Errorf("%s: must be true or false, got %q", EnvNodeUpstreamExecution, v)
 	}
 	if a.Workspace == "" {
 		a.Workspace = a.StateRoot + "/workspace"
 	}
-	if v := os.Getenv(EnvAgentTeleInt); v != "" {
+	if v := os.Getenv(EnvNodeTeleInt); v != "" {
 		d, err := time.ParseDuration(v)
 		if err != nil || d < 100*time.Millisecond {
-			return a, fmt.Errorf("LMW_AGENT_TELEMETRY_INTERVAL: invalid duration %q", v)
+			return a, fmt.Errorf("LMW_NODE_TELEMETRY_INTERVAL: invalid duration %q", v)
 		}
 		a.TelemetryInt = d
 	}
@@ -213,17 +213,17 @@ func (s Server) RunRoot() string       { return s.StateRoot + "/runs" }
 func (s Server) CatalogRoot() string { return s.StateRoot + "/catalog" }
 
 // Paths under an agent state root.
-func (a Agent) NodeCertPath() string { return a.StateRoot + "/node.cert.pem" }
-func (a Agent) NodeKeyPath() string  { return a.StateRoot + "/node.key.pem" }
-func (a Agent) CADir() string        { return a.StateRoot + "/ca" }
-func (a Agent) TransferDir() string  { return a.StateRoot + "/transfers" }
-func (a Agent) LogDir() string       { return a.StateRoot + "/logs" }
+func (a Node) NodeCertPath() string { return a.StateRoot + "/node.cert.pem" }
+func (a Node) NodeKeyPath() string  { return a.StateRoot + "/node.key.pem" }
+func (a Node) CADir() string        { return a.StateRoot + "/ca" }
+func (a Node) TransferDir() string  { return a.StateRoot + "/transfers" }
+func (a Node) LogDir() string       { return a.StateRoot + "/logs" }
 
 // PeerAdvertiseAddr is the routable peer-transfer address a remote node
 // dials. Bind addresses (":9444", "0.0.0.0:9444") carry no host, so with no
 // explicit advertise configured they yield "" (node cannot receive from
 // peers until LMW_PEER_ADVERTISE is set).
-func (a Agent) PeerAdvertiseAddr() string {
+func (a Node) PeerAdvertiseAddr() string {
 	if a.PeerAdvertise != "" {
 		return a.PeerAdvertise
 	}

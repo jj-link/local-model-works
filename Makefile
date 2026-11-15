@@ -53,24 +53,24 @@ build-server: build-web
 	$(GO) build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o bin/lmw-server ./cmd/lmw-server
 
 build-agent:
-	$(GO) build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o bin/lmw-agent ./cmd/lmw-agent
+	$(GO) build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o bin/lmw-node ./cmd/lmw-node
 
 build-cli:
 	$(GO) build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o bin/lmw ./cmd/lmw
 
 ## release: cross-compiled Linux amd64/arm64 bundles under dist/ with SHA-256 sums.
-# lmw-agent links NVML via cgo; amd64 builds natively, arm64 needs a cross C toolchain.
+# lmw-node links NVML via cgo; amd64 builds natively, arm64 needs a cross C toolchain.
 ARM64_CC ?= aarch64-linux-gnu-gcc
 release: build-web
 	rm -rf $(DIST)
 	mkdir -p $(DIST)/lmw-linux-amd64/deploy/systemd $(DIST)/lmw-linux-arm64/deploy/systemd
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o $(DIST)/lmw-linux-amd64/lmw-server ./cmd/lmw-server
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o $(DIST)/lmw-linux-amd64/lmw ./cmd/lmw
-	CGO_ENABLED=1 $(GO) build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o $(DIST)/lmw-linux-amd64/lmw-agent ./cmd/lmw-agent
+	CGO_ENABLED=1 $(GO) build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o $(DIST)/lmw-linux-amd64/lmw-node ./cmd/lmw-node
 	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 $(GO) build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o $(DIST)/lmw-linux-arm64/lmw-server ./cmd/lmw-server
 	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 $(GO) build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o $(DIST)/lmw-linux-arm64/lmw ./cmd/lmw
 	@command -v $(ARM64_CC) >/dev/null || { echo "need $(ARM64_CC) for the arm64 agent (NVML cgo)"; exit 1; }
-	GOOS=linux GOARCH=arm64 CGO_ENABLED=1 CC=$(ARM64_CC) $(GO) build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o $(DIST)/lmw-linux-arm64/lmw-agent ./cmd/lmw-agent
+	GOOS=linux GOARCH=arm64 CGO_ENABLED=1 CC=$(ARM64_CC) $(GO) build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o $(DIST)/lmw-linux-arm64/lmw-node ./cmd/lmw-node
 	cp deploy/systemd/* $(DIST)/lmw-linux-amd64/deploy/systemd/
 	cp deploy/systemd/* $(DIST)/lmw-linux-arm64/deploy/systemd/
 	tar -C $(DIST) -czf $(DIST)/lmw-linux-amd64.tar.gz lmw-linux-amd64

@@ -33,7 +33,7 @@ func (s *Server) handleSystemInfo(w http.ResponseWriter, r *http.Request) {
 		"version":        s.version,
 		"commit":         s.commit,
 		"time":           time.Now().UTC().Format(time.RFC3339),
-		"agent_url":      s.cfg.PublicAgentURL,
+		"agent_url":      s.cfg.PublicNodeURL,
 		"ca_fingerprint": s.ca.Fingerprint(),
 		"nodes": map[string]int{
 			"total":    len(nodes),

@@ -64,7 +64,7 @@ func run(cfg config.Server, version, commit string) error {
 	if _, err := cfg.NormalizedPublicOrigin(); err != nil {
 		return err
 	}
-	if _, err := cfg.NormalizedPublicAgentURL(); err != nil {
+	if _, err := cfg.NormalizedPublicNodeURL(); err != nil {
 		return err
 	}
 

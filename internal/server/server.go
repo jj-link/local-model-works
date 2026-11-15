@@ -373,9 +373,9 @@ func requiredAPITokenScope(method, path string) string {
 	return ""
 }
 
-// AgentAddr is the bound address of the mTLS listener (after
+// NodeAddr is the bound address of the mTLS listener (after
 // StartAgentListener).
-func (s *Server) AgentAddr() string {
+func (s *Server) NodeAddr() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.agentAddr

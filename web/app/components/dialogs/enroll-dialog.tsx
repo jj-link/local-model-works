@@ -53,7 +53,7 @@ export function EnrollDialog({ open, onOpenChange }: { open: boolean; onOpenChan
 
   const installCommand = (token: string) => {
     const cache = cacheRoot ? ` --cache-root ${shellArg(cacheRoot)}` : "";
-    return `lmw-agent install --server ${shellArg(agentUrl)} --ca-sha256 ${shellArg(system?.ca_fingerprint ?? "")} --token ${shellArg(token)} --run-as ${shellArg(runAs)}${cache}`;
+    return `lmw-node install --server ${shellArg(agentUrl)} --ca-sha256 ${shellArg(system?.ca_fingerprint ?? "")} --token ${shellArg(token)} --run-as ${shellArg(runAs)}${cache}`;
   };
 
   return (

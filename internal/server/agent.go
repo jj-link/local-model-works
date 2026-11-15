@@ -79,7 +79,7 @@ func (s *Server) StartAgentListener(ctx context.Context) (string, error) {
 	if p, h := agentv1connect.NewAgentServiceHandler(s); p != "" {
 		mux.Mount(p, h)
 	}
-	ln, err := net.Listen("tcp", s.cfg.AgentAddr)
+	ln, err := net.Listen("tcp", s.cfg.NodeAddr)
 	if err != nil {
 		return "", err
 	}

@@ -14,7 +14,7 @@ func TestServerRefusesEmptyStateWithoutOperator(t *testing.T) {
 		StateRoot:    root,
 		ConfigDir:    filepath.Join(root, "config"),
 		HTTPAddr:     "127.0.0.1:0",
-		AgentAddr:    "127.0.0.1:0",
+		NodeAddr:    "127.0.0.1:0",
 		ServerName:   "localhost",
 		PublicOrigin: "https://lmw.example.test",
 	}, "test", "test")
