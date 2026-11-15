@@ -22,13 +22,13 @@ func (a *Node) dropPageCacheBeforeStart(ctx context.Context) {
 	if dropper, ok := a.rt.(runtime.PageCacheDropper); ok {
 		err := dropper.DropPageCache(ctx)
 		if err == nil {
-			log.Printf("agent: dropped the page cache before start in %s", time.Since(started).Round(time.Millisecond))
+			log.Printf("node: dropped the page cache before start in %s", time.Since(started).Round(time.Millisecond))
 			return
 		}
-		log.Printf("agent: page cache drop: %v; dropping the cache roots' files instead", err)
+		log.Printf("node: page cache drop: %v; dropping the cache roots' files instead", err)
 	}
 	files := dropCacheRootFiles(ctx, a.cfg.CacheRoots)
-	log.Printf("agent: dropped the page cache of %d files under the cache roots in %s", files, time.Since(started).Round(time.Millisecond))
+	log.Printf("node: dropped the page cache of %d files under the cache roots in %s", files, time.Since(started).Round(time.Millisecond))
 }
 
 // dropCacheRootFiles drops the cached pages of every regular file under

@@ -47,6 +47,10 @@ func (r *ownershipRuntime) Start(context.Context, string) error {
 	r.calls = append(r.calls, "start")
 	return nil
 }
+func (r *ownershipRuntime) DropPageCache(context.Context) error {
+	r.calls = append(r.calls, "drop-page-cache")
+	return nil
+}
 func (r *ownershipRuntime) Stop(context.Context, string, int) error {
 	r.calls = append(r.calls, "stop")
 	return nil
@@ -156,6 +160,60 @@ func TestHostPreparationHelperIsExcludedFromWorkloadState(t *testing.T) {
 	if len(a.workloads.last) != 0 {
 		t.Fatalf("tracked workload states = %+v, want none", a.workloads.last)
 	}
+}
+
+// The page cache is dropped before the container starts: the model's memory
+// must be free when CUDA allocates. Start fails here so no log tailer starts.
+func TestStartDropsThePageCacheBeforeStarting(t *testing.T) {
+	labels := runtime.ManagedLabels("deployment-1234", "run-1234", "recipe", "1.0.0", 0, "serving")
+	fake := &orderRuntime{ownershipRuntime: &ownershipRuntime{
+		info: &runtime.ContainerInfo{ID: "created", State: "created", Labels: labels},
+	}}
+	a := New(config.Node{StateRoot: t.TempDir()}, "test", "test", fake, nil)
+	encoded, err := json.Marshal(runtime.ContainerSpec{
+		Image:  "example@sha256:" + strings.Repeat("a", 64),
+		Labels: labels,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.handleWorkload(context.Background(), testWorkloadCommand(nodev1.WorkloadOp_WORKLOAD_OP_CREATE, encoded))
+	if result := commandResult(t, a); !result.GetOk() {
+		t.Fatalf("create = %+v", result)
+	}
+	a.handleWorkload(context.Background(), testWorkloadCommand(nodev1.WorkloadOp_WORKLOAD_OP_START, encoded))
+	if result := commandResult(t, a); result.GetOk() || !strings.Contains(result.GetError(), "start refused") {
+		t.Fatalf("start = %+v", result)
+	}
+	if strings.Join(fake.order, ",") != "drop-page-cache,start" {
+		t.Fatalf("calls = %v, want the page-cache drop before start", fake.order)
+	}
+}
+
+// orderRuntime records the calls that decide start ordering, apart from the
+// asynchronous log tailer's calls.
+type orderRuntime struct {
+	*ownershipRuntime
+	order []string
+}
+
+func (r *orderRuntime) DropPageCache(context.Context) error {
+	r.order = append(r.order, "drop-page-cache")
+	return nil
+}
+
+// Inspect reports the container only once it has been created, so create
+// finds no container of that name.
+func (r *orderRuntime) Inspect(ctx context.Context, name string) (*runtime.ContainerInfo, error) {
+	if !r.created {
+		return nil, errors.New("missing")
+	}
+	return r.ownershipRuntime.Inspect(ctx, name)
+}
+
+func (r *orderRuntime) Start(context.Context, string) error {
+	r.order = append(r.order, "start")
+	return errors.New("start refused")
 }
 
 func TestUnmanagedSameNameRejectedAcrossLifecycle(t *testing.T) {

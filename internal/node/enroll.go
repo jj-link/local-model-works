@@ -106,6 +106,6 @@ func (a *Node) enroll(ctx context.Context) error {
 	if t := body.GetCertificateExpiresAt(); t != nil {
 		exp = t.AsTime().Format(time.RFC3339)
 	}
-	log.Printf("agent: enrolled as %s (CA sha256=%s, cert expires %s)", nodeID, a.cfg.CASha256, exp)
+	log.Printf("node: enrolled as %s (CA sha256=%s, cert expires %s)", nodeID, a.cfg.CASha256, exp)
 	return nil
 }

@@ -162,7 +162,7 @@ func (a *Node) newTransferService(ctx context.Context) (*transferService, error)
 	}
 	go func() {
 		if err := server.Serve(tls.NewListener(listener, tlsConfig)); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Printf("agent: peer transfer server: %v", err)
+			log.Printf("node: peer transfer server: %v", err)
 		}
 	}()
 	go func() {
@@ -765,7 +765,7 @@ func (a *Node) sendTransferProgress(transferID string, done, total uint64) {
 }
 
 func (a *Node) transferError(transferID, message string) {
-	log.Printf("agent: transfer %s: %s", transferID, message)
+	log.Printf("node: transfer %s: %s", transferID, message)
 	a.send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_Ack{
 		Ack: &nodev1.Ack{CommandId: transferID, Ok: false, Error: message},
 	}})

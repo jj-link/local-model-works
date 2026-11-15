@@ -145,7 +145,7 @@ func (a *Node) Run(ctx context.Context) error {
 	}
 
 	if ts, err := a.newTransferService(ctx); err != nil {
-		log.Printf("agent: peer transfer listener: %v", err)
+		log.Printf("node: peer transfer listener: %v", err)
 	} else {
 		defer ts.stop()
 	}
@@ -161,9 +161,9 @@ func (a *Node) Run(ctx context.Context) error {
 		}
 		if errors.Is(err, errCleanClose) {
 			backoff = time.Second
-			log.Printf("agent: session closed by controller; reconnecting in %s", backoff)
+			log.Printf("node: session closed by controller; reconnecting in %s", backoff)
 		} else {
-			log.Printf("agent: session ended (%v); reconnecting in %s", err, backoff)
+			log.Printf("node: session ended (%v); reconnecting in %s", err, backoff)
 		}
 		select {
 		case <-ctx.Done():
@@ -327,7 +327,7 @@ func (a *Node) clientTransport() (*http2.Transport, error) {
 					a.caPub = pub
 				}
 				if werr := os.WriteFile(a.caPEMPath(), sink, 0o644); werr != nil {
-					log.Printf("agent: persist CA: %v", werr)
+					log.Printf("node: persist CA: %v", werr)
 				}
 			}
 			return nil
@@ -346,7 +346,7 @@ func (a *Node) clientTransport() (*http2.Transport, error) {
 func (a *Node) sessionClient(ctx context.Context) nodev1connect.NodeServiceClient {
 	tr, err := a.clientTransport()
 	if err != nil {
-		log.Printf("agent: transport: %v", err)
+		log.Printf("node: transport: %v", err)
 		return nil
 	}
 	return nodev1connect.NewNodeServiceClient(httpClient(tr), a.cfg.ServerURL, connect.WithGRPC())
@@ -381,7 +381,7 @@ func (a *Node) send(m *nodev1.NodeMessage) {
 	select {
 	case a.sendQ <- m:
 	default:
-		log.Printf("agent: send queue full; dropping %T", m.GetBody())
+		log.Printf("node: send queue full; dropping %T", m.GetBody())
 	}
 }
 

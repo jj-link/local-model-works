@@ -365,7 +365,7 @@ func StartAgent(t *testing.T, s *Server, o AgentOpts) *Node {
 	go func() {
 		err := a.Run(ctx)
 		if err != nil && ctx.Err() == nil {
-			t.Logf("agent: Run exited early: %v", err)
+			t.Logf("node: Run exited early: %v", err)
 		}
 		h.runErr <- err
 		close(h.done)

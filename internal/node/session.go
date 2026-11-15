@@ -130,7 +130,7 @@ func (a *Node) session(ctx context.Context) error {
 			}
 		case *nodev1.ServerMessage_Certificate:
 			if err := a.applyCertificate(b.Certificate); err != nil {
-				log.Printf("agent: apply certificate: %v", err)
+				log.Printf("node: apply certificate: %v", err)
 			}
 		case *nodev1.ServerMessage_Close:
 			return errCleanClose
@@ -233,7 +233,7 @@ func (a *Node) probeInventory() *nodev1.Inventory {
 	if out.AdvertiseAddress == "" && a.cfg.AdvertiseIface != "" {
 		out.AdvertiseAddress = interfaceIPv4(inv.Interfaces, a.cfg.AdvertiseIface)
 		if out.AdvertiseAddress == "" {
-			log.Printf("agent: advertise interface %s has no usable IPv4 address", a.cfg.AdvertiseIface)
+			log.Printf("node: advertise interface %s has no usable IPv4 address", a.cfg.AdvertiseIface)
 		}
 	}
 	// Resolve the account by ID as well: pure-Go user.Current can fall back
