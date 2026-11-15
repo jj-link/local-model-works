@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fix: the deployment page shows the OpenAI-compatible API base (`http://host:port/v1`), not the recipe's readiness path. The endpoint record carries the readiness probe path, so a DSGB10 deployment's copyable URL read `/health`, which is not an API.
++
+- Fix: DSGB10 serving statistics count a request beyond the engine's slots as waiting rather than as an active slot. dsfront's in-flight count covers every request past its gate; with time slicing off the engine decodes at most its slots and queues the rest, so `slots active` could exceed `slots total`. A zero running count is now shown as 0, not "—", whenever the waiting gauge is present.
++
 - Change: the agent drops the host's page cache before it starts any model, with the same digest-pinned, privileged, network-less helper `hostPreparation.dropPageCache` uses (sync, then 3 into `/proc/sys/vm/drop_caches`); on GB10 CUDA allocates only free pages, so files cached by downloads, verification, other models or file serving shrank what a starting model could allocate. Without a container runtime that can run the helper, the files under `LMW_AGENT_CACHE_ROOTS` are dropped one by one. The agent also drops each model file's cached pages after verifying its checksum, so an agent restart no longer fills memory with the files it re-verified.
 
 - Change: `deepseek-v41-flash-dsgb10-spark-tp4` turns off the engine's time-slicing (`--slice 0`): at most 12 requests decode, and a 13th waits until one ends instead of taking 64-token turns that park other requests in the session store.

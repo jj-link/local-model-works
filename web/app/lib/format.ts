@@ -193,9 +193,11 @@ export interface EndpointShape {
   model?: string;
 }
 
+/** The OpenAI-compatible API base, as the controller builds it. The endpoint's
+ * path is the recipe's readiness probe, so it is not part of the API URL. */
 export function endpointUrl(ep: EndpointShape | null | undefined): string {
   if (!ep || !ep.host || !ep.port) return "—";
-  return `http://${ep.host}:${ep.port}${ep.path ?? "/"}`;
+  return `http://${ep.host}:${ep.port}/v1`;
 }
 
 export function endpointLabel(ep: EndpointShape | null | undefined): string {

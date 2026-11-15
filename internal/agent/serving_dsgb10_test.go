@@ -132,6 +132,34 @@ func TestDSGB10ReaderShowsLiveGenerationFromCounter(t *testing.T) {
 	}
 }
 
+func TestDSGB10ReaderCountsRequestsBeyondSlotsAsWaiting(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, "logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "logs", "rank.0.log"), []byte(dsgb10Header), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := newDSGB10Reader([]string{"DSGB10_HOME=" + home})
+	// 18 requests past the gate with no time slicing: the engine's 16 slots
+	// decode, the other 2 wait for one, beside the 3 held at the gate.
+	r.dial = func(string) (net.Conn, error) {
+		server, client := net.Pipe()
+		go func() {
+			defer server.Close()
+			buf := make([]byte, 64)
+			_, _ = server.Read(buf)
+			_, _ = server.Write([]byte("held 0 in_flight 18 waiting 3 idle_s 0 engine 1 held_s 0 passed 30 refused 0 generated 9\n"))
+		}()
+		return client, nil
+	}
+	start := time.Unix(1_800_000_000, 0)
+	p := r.poll(start)[start.Unix()]
+	if p.SlotsTotal != 16 || p.SlotsActive != 16 || p.RequestsRunning != 16 || p.RequestsWaiting == nil || *p.RequestsWaiting != 5 {
+		t.Fatalf("gauges = %+v, want 16 active of 16 and 5 waiting", p)
+	}
+}
+
 func TestDSGB10HomeFollowsServiceScript(t *testing.T) {
 	fleet := filepath.Join(t.TempDir(), "fleet.conf")
 	if err := os.WriteFile(fleet, []byte("# comment\nBIN_DIR=~/dsgb10/bin\nSERVICE_DIR=~/dsgb10/service   # here\n"), 0o644); err != nil {

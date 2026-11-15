@@ -338,8 +338,16 @@ func (r *dsgb10Reader) window(ts int64, now time.Time) servingPayload {
 		TTFTP95Seconds: p95Of(ttft), E2EP95Seconds: p95Of(e2e), ITLP95Seconds: p95Of(itl),
 	}
 	if gauge, ok := r.gauges[ts]; ok {
-		p.RequestsRunning, p.SlotsActive = gauge.running, gauge.running
-		p.RequestsWaiting = &gauge.waiting
+		// in_flight counts every request past dsfront's gate; with no time
+		// slicing the engine decodes at most its slots and queues the rest,
+		// so those are waiting for a slot, not decoding in one.
+		running, waiting := gauge.running, gauge.waiting
+		if r.slots > 0 && running > r.slots {
+			waiting += running - r.slots
+			running = r.slots
+		}
+		p.RequestsRunning, p.SlotsActive = running, running
+		p.RequestsWaiting = &waiting
 	}
 	if prompt > 0 {
 		p.PrefixCacheHitRatio = new(reused / prompt)

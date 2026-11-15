@@ -110,9 +110,9 @@ describe("shortId", () => {
 });
 
 describe("endpoint helpers", () => {
-  const ep = { host: "10.0.0.2", port: 8080, path: "/v1", model: "test-model" };
+  const ep = { host: "10.0.0.2", port: 8080, path: "/health", model: "test-model" };
 
-  it("builds a full URL", () => {
+  it("builds the API base URL, never the readiness path", () => {
     expect(endpointUrl(ep)).toBe("http://10.0.0.2:8080/v1");
     expect(endpointUrl(null)).toBe("—");
   });

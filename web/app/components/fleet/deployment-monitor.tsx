@@ -261,6 +261,9 @@ function count(v: number | null | undefined): string {
 function reportedCount(p: ServingTelemetrySample["payload"], key: "requests_running" | "requests_waiting" | "slots_active" | "slots_total" | "preemptions_total"): number | null {
   if (!p.available) return null;
   if (p[key] != null) return p[key];
+  // A collector reports running and waiting together, and waiting survives
+  // JSON even at zero, so its presence means a zero running count is real.
+  if (key === "requests_running" && p.requests_waiting != null) return 0;
   if (key === "requests_running" && ["vllm", "sglang", "llamacpp", "tensorfold"].includes(p.backend ?? "")) return 0;
   if (key === "preemptions_total" && p.backend === "vllm") return 0;
   if (key === "slots_active" && (["vllm", "sglang", "llamacpp"].includes(p.backend ?? "") || (p.slots_total ?? 0) > 0)) return 0;
