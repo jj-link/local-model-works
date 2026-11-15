@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/jj-link/local-model-works/internal/runtime"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 // Serving statistics for sources without a metrics endpoint are read on the
@@ -137,15 +137,15 @@ func (c *servingCollector) poll(now time.Time) {
 }
 
 // drain hands every changed window to the next node telemetry message.
-func (c *servingCollector) drain() []*agentv1.ServingTelemetrySample {
+func (c *servingCollector) drain() []*nodev1.ServingTelemetrySample {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.pending) == 0 {
 		return nil
 	}
-	out := make([]*agentv1.ServingTelemetrySample, 0, len(c.pending))
+	out := make([]*nodev1.ServingTelemetrySample, 0, len(c.pending))
 	for key, data := range c.pending {
-		out = append(out, &agentv1.ServingTelemetrySample{DeploymentId: key.deployment, Ts: key.ts, Payload: data})
+		out = append(out, &nodev1.ServingTelemetrySample{DeploymentId: key.deployment, Ts: key.ts, Payload: data})
 	}
 	clear(c.pending)
 	return out

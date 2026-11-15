@@ -10,7 +10,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/events"
 	"github.com/jj-link/local-model-works/internal/nodes"
 	"github.com/jj-link/local-model-works/internal/runs"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 func TestLogIngestionRecoversOvertakenGapsWithoutReplayDuplication(t *testing.T) {
@@ -23,7 +23,7 @@ func TestLogIngestionRecoversOvertakenGapsWithoutReplayDuplication(t *testing.T)
 				pending := make(map[string]logReplay)
 				receive := func(offset uint64, data string, final bool, end uint64) {
 					t.Helper()
-					if err := s.receiveLog(conn, &agentv1.LogChunk{
+					if err := s.receiveLog(conn, &nodev1.LogChunk{
 						RunId: "run", DeploymentId: "dep", Rank: rank, Stream: stream,
 						Offset: offset, Data: []byte(data), Final: final, EndOffset: end,
 					}, pending); err != nil {
@@ -140,7 +140,7 @@ func TestOneShotSourceOffsetsDoNotDiscardControllerPrefixedOutput(t *testing.T) 
 	if err := s.runs.AppendLog("build", "", 0, "stdout", []byte("controller preflight\n")); err != nil {
 		t.Fatal(err)
 	}
-	for _, chunk := range []*agentv1.LogChunk{
+	for _, chunk := range []*nodev1.LogChunk{
 		{RunId: "build", Stream: "stdout", Offset: 0, Data: []byte("agent output\n")},
 		{RunId: "build", Stream: "stdout", Final: true, EndOffset: uint64(len("agent output\n"))},
 	} {

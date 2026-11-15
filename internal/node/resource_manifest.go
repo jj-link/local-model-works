@@ -11,12 +11,12 @@ import (
 	"sort"
 	"strings"
 
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 // HF resources contain one pinned snapshot, its exact immutable blobs and its
 // verification record, never unrelated revisions or another attempt's staging.
-func collectResourceManifest(ctx context.Context, identity, root string) ([]*agentv1.FileEntry, uint64, string, error) {
+func collectResourceManifest(ctx context.Context, identity, root string) ([]*nodev1.FileEntry, uint64, string, error) {
 	if !strings.HasPrefix(identity, "hf://") {
 		return collectManifest(ctx, root, root)
 	}
@@ -33,7 +33,7 @@ func collectResourceManifest(ctx context.Context, identity, root string) ([]*age
 	if json.Unmarshal(raw, &record) != nil || record.Version != 2 || record.Identity != identity {
 		return nil, 0, "", fmt.Errorf("download.snapshot_record_invalid")
 	}
-	entries := map[string]*agentv1.FileEntry{}
+	entries := map[string]*nodev1.FileEntry{}
 	addFile := func(path string) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -57,7 +57,7 @@ func collectResourceManifest(ctx context.Context, identity, root string) ([]*age
 		if err != nil {
 			return err
 		}
-		entries[rel] = &agentv1.FileEntry{Path: rel, Size: uint64(size), Mode: uint32(info.Mode().Perm()), Sha256: digest}
+		entries[rel] = &nodev1.FileEntry{Path: rel, Size: uint64(size), Mode: uint32(info.Mode().Perm()), Sha256: digest}
 		return nil
 	}
 	if err := addFile(recordPath); err != nil {
@@ -91,9 +91,9 @@ func collectResourceManifest(ctx context.Context, identity, root string) ([]*age
 			return nil, 0, "", err
 		}
 		relative, _ := filepath.Rel(root, path)
-		entries[filepath.ToSlash(relative)] = &agentv1.FileEntry{Path: filepath.ToSlash(relative), Mode: uint32(os.ModeSymlink), SymlinkTarget: filepath.ToSlash(target)}
+		entries[filepath.ToSlash(relative)] = &nodev1.FileEntry{Path: filepath.ToSlash(relative), Mode: uint32(os.ModeSymlink), SymlinkTarget: filepath.ToSlash(target)}
 	}
-	sorted := make([]*agentv1.FileEntry, 0, len(entries))
+	sorted := make([]*nodev1.FileEntry, 0, len(entries))
 	for _, entry := range entries {
 		sorted = append(sorted, entry)
 	}

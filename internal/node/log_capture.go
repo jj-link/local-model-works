@@ -12,7 +12,7 @@ import (
 	"sync"
 
 	"github.com/jj-link/local-model-works/internal/runtime"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 // A checkpoint commits both local byte lengths and source cursors. Appends after
@@ -207,9 +207,9 @@ func saveLogCheckpoint(path string, state *logCheckpoint) error {
 	return dir.Sync()
 }
 
-func (a *Node) sendLog(ctx context.Context, chunk *agentv1.LogChunk) error {
+func (a *Node) sendLog(ctx context.Context, chunk *nodev1.LogChunk) error {
 	select {
-	case a.sendQ <- &agentv1.AgentMessage{Body: &agentv1.AgentMessage_LogChunk{LogChunk: chunk}}:
+	case a.sendQ <- &nodev1.NodeMessage{Body: &nodev1.NodeMessage_LogChunk{LogChunk: chunk}}:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -221,7 +221,7 @@ func (a *Node) replayLogFile(ctx context.Context, key tailKey, name string, file
 		data := make([]byte, min(end-from, 256*1024))
 		n, err := file.ReadAt(data, int64(from))
 		if n > 0 {
-			if sendErr := a.sendLog(ctx, &agentv1.LogChunk{
+			if sendErr := a.sendLog(ctx, &nodev1.LogChunk{
 				RunId: key.runID, DeploymentId: key.deploymentID, Rank: key.rank,
 				Stream: name, Offset: from, Data: data[:n],
 			}); sendErr != nil {

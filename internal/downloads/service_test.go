@@ -13,21 +13,21 @@ import (
 	"github.com/jj-link/local-model-works/internal/events"
 	"github.com/jj-link/local-model-works/internal/recipe"
 	"github.com/jj-link/local-model-works/internal/runs"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 type downloadNodes struct {
 	mu          sync.Mutex
 	online      bool
 	service     *Service
-	commands    []*agentv1.DownloadCommand
+	commands    []*nodev1.DownloadCommand
 	available   bool
 	holdFetch   bool
 	inspectPath func(string) ResourceState
 }
 
 func (n *downloadNodes) Online(string) bool { n.mu.Lock(); defer n.mu.Unlock(); return n.online }
-func (n *downloadNodes) Send(node string, m *agentv1.ServerMessage) bool {
+func (n *downloadNodes) Send(node string, m *nodev1.ServerMessage) bool {
 	cmd := m.GetDownloadCommand()
 	if cmd == nil {
 		panic("download sent a workload or undeclared command")
@@ -39,12 +39,12 @@ func (n *downloadNodes) Send(node string, m *agentv1.ServerMessage) bool {
 	}
 	n.commands = append(n.commands, cmd)
 	available, hold, inspectPath := n.available, n.holdFetch, n.inspectPath
-	if cmd.Op == agentv1.DownloadOp_DOWNLOAD_OP_FETCH && !hold {
+	if cmd.Op == nodev1.DownloadOp_DOWNLOAD_OP_FETCH && !hold {
 		n.available = true
 		available = true
 	}
 	n.mu.Unlock()
-	if cmd.Op == agentv1.DownloadOp_DOWNLOAD_OP_FETCH && hold {
+	if cmd.Op == nodev1.DownloadOp_DOWNLOAD_OP_FETCH && hold {
 		return true
 	}
 	var spec ResourceSpec
@@ -57,7 +57,7 @@ func (n *downloadNodes) Send(node string, m *agentv1.ServerMessage) bool {
 	if available {
 		state = ResourceAvailable
 	}
-	if inspectPath != nil && cmd.Op == agentv1.DownloadOp_DOWNLOAD_OP_INSPECT {
+	if inspectPath != nil && cmd.Op == nodev1.DownloadOp_DOWNLOAD_OP_INSPECT {
 		state = inspectPath(spec.Destination)
 	}
 	out := CommandOutput{ItemID: cmd.ItemId, Identity: spec.Identity, Path: spec.Destination, Platform: spec.Platform, State: state, SizeBytes: &size, Storage: &StorageObservation{Filesystem: "fs-cache", Destination: spec.Destination, AvailableBytes: &free, TotalBytes: &free}}
@@ -74,7 +74,7 @@ func (n *downloadNodes) Send(node string, m *agentv1.ServerMessage) bool {
 			out.TreeSizeBytes = &size
 		}
 	}
-	n.service.OnResult(context.Background(), node, &agentv1.CommandResult{CommandId: cmd.CommandId, Ok: true, OutputJson: []byte(encoded(out))})
+	n.service.OnResult(context.Background(), node, &nodev1.CommandResult{CommandId: cmd.CommandId, Ok: true, OutputJson: []byte(encoded(out))})
 	return true
 }
 func downloadHarness(t *testing.T) (*Service, *downloadNodes) {
@@ -145,7 +145,7 @@ func TestAcquisitionVerifiesFilesWithoutDeploymentOrWorkloadCommands(t *testing.
 	if err != nil || len(items) != 1 || items[0].State != "succeeded" {
 		t.Fatalf("items=%v error=%v", items, err)
 	}
-	if len(n.commands) != 3 || n.commands[0].Op != agentv1.DownloadOp_DOWNLOAD_OP_INSPECT || n.commands[1].Op != agentv1.DownloadOp_DOWNLOAD_OP_FETCH || n.commands[2].Op != agentv1.DownloadOp_DOWNLOAD_OP_INSPECT {
+	if len(n.commands) != 3 || n.commands[0].Op != nodev1.DownloadOp_DOWNLOAD_OP_INSPECT || n.commands[1].Op != nodev1.DownloadOp_DOWNLOAD_OP_FETCH || n.commands[2].Op != nodev1.DownloadOp_DOWNLOAD_OP_INSPECT {
 		t.Fatalf("expected inspect/fetch/final inspect: %v", n.commands)
 	}
 	for _, table := range []string{"deployments", "leases"} {
@@ -188,13 +188,13 @@ func TestOfflineCancellationRetainsWriterUntilEnrolledAcknowledgement(t *testing
 		t.Fatal("offline cancellation released writer")
 	}
 	out := CommandOutput{ItemID: row.ID, Identity: r.Identity, Path: r.Destination, State: ResourceMissing}
-	if !s.OnResult(ctx, "node-b", &agentv1.CommandResult{CommandId: command, Ok: true, OutputJson: []byte(encoded(out))}) {
+	if !s.OnResult(ctx, "node-b", &nodev1.CommandResult{CommandId: command, Ok: true, OutputJson: []byte(encoded(out))}) {
 		t.Fatal("wrong-node owned result escaped owner routing")
 	}
 	if err = s.Lock(ctx, r.NodeID, r.Destination, r.Identity, "", OwnerTransfer, "competing", "", ""); err == nil {
 		t.Fatal("wrong node released writer")
 	}
-	s.OnResult(ctx, r.NodeID, &agentv1.CommandResult{CommandId: command, Ok: true, OutputJson: []byte(encoded(out))})
+	s.OnResult(ctx, r.NodeID, &nodev1.CommandResult{CommandId: command, Ok: true, OutputJson: []byte(encoded(out))})
 	run, _ = s.runs.Get(ctx, runID)
 	if run.State != "cancelled" {
 		t.Fatalf("matching quiescence did not finish cancellation: %s", run.State)
@@ -244,7 +244,7 @@ func TestTerminalProgressCannotResurrectDownload(t *testing.T) {
 	}
 	row, _ = s.q.GetDownloadItem(ctx, row.ID)
 	before := row.CheckpointJson
-	s.OnProgress(ctx, row.NodeID, &agentv1.DownloadProgress{ItemId: row.ID, CommandId: row.CommandID.String, Phase: "transferring", BytesDone: 7})
+	s.OnProgress(ctx, row.NodeID, &nodev1.DownloadProgress{ItemId: row.ID, CommandId: row.CommandID.String, Phase: "transferring", BytesDone: 7})
 	after, _ := s.q.GetDownloadItem(ctx, row.ID)
 	if after.State != "succeeded" || after.CheckpointJson != before {
 		t.Fatalf("late progress mutated terminal item: %+v", after)
@@ -396,7 +396,7 @@ func TestPlanPrefersVerifiedReuseThenPartialOriginThenDeterministicPeerWithoutGP
 		t.Fatalf("unusable peer address blocked a retrievable origin: %+v", origin)
 	}
 	for _, command := range n.commands {
-		if command.Op != agentv1.DownloadOp_DOWNLOAD_OP_INSPECT {
+		if command.Op != nodev1.DownloadOp_DOWNLOAD_OP_INSPECT {
 			t.Fatal("opening a plan started acquisition")
 		}
 	}
@@ -440,7 +440,7 @@ func TestControllerRestartRetainsLocksAndReconnectOnlyCancels(t *testing.T) {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if len(n.commands) != 1 || n.commands[0].Op != agentv1.DownloadOp_DOWNLOAD_OP_CANCEL || n.commands[0].TargetCommandId != command {
+	if len(n.commands) != 1 || n.commands[0].Op != nodev1.DownloadOp_DOWNLOAD_OP_CANCEL || n.commands[0].TargetCommandId != command {
 		t.Fatalf("reconnect replayed acquisition rather than cancelling: %+v", n.commands)
 	}
 	after, _ := s.q.GetDownloadItem(ctx, row.ID)

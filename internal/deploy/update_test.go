@@ -13,7 +13,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/downloads"
 	"github.com/jj-link/local-model-works/internal/recipe"
 	"github.com/jj-link/local-model-works/internal/runs"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 func TestRepositoryReplacementReviewsNewUpstreamInputsBeforeStoppingSource(t *testing.T) {
@@ -660,9 +660,9 @@ func TestRepositoryInstallationUpdateNeverChangesDeployments(t *testing.T) {
 				t.Fatalf("package preview contains deployment work or misses installation: %+v", plan)
 			}
 			if failFetch {
-				h.nodes.onSend = func(message *agentv1.ServerMessage) {
+				h.nodes.onSend = func(message *nodev1.ServerMessage) {
 					if command := message.GetArtifactCommand(); command != nil {
-						h.svc.OnCommandResult(ctx, &agentv1.CommandResult{CommandId: command.CommandId, Ok: false, Error: "fixture fetch failed"})
+						h.svc.OnCommandResult(ctx, &nodev1.CommandResult{CommandId: command.CommandId, Ok: false, Error: "fixture fetch failed"})
 					}
 				}
 			}
@@ -859,7 +859,7 @@ func ackRecipeUpdateFetch(t *testing.T, h *harness, digest, nodeID string) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			h.svc.OnCommandResult(context.Background(), &agentv1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
+			h.svc.OnCommandResult(context.Background(), &nodev1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -905,11 +905,11 @@ func driveDeploymentHealthy(t *testing.T, h *harness, deploymentID, nodeID strin
 				continue
 			}
 			acked[command.GetCommandId()] = true
-			h.svc.OnCommandResult(context.Background(), &agentv1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
+			h.svc.OnCommandResult(context.Background(), &nodev1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
 		}
 		row := deploymentRow(t, h, deploymentID)
 		if ParseDispatch(row.Dispatch).Get(0) == PhaseStarted {
-			h.svc.OnStateUpdate(context.Background(), nodeID, &agentv1.StateUpdate{
+			h.svc.OnStateUpdate(context.Background(), nodeID, &nodev1.StateUpdate{
 				DeploymentId: deploymentID, RunId: row.RunID.String, ContainerId: deploymentID, State: "running", Rank: 0,
 			})
 			return
@@ -925,7 +925,7 @@ func ackDeploymentStop(t *testing.T, h *harness, deploymentID, targetDigest stri
 	for time.Now().Before(deadline) {
 		for _, sent := range h.nodes.workloadCommands() {
 			command := sent.msg.GetWorkloadCommand()
-			if command.GetDeploymentId() != deploymentID || command.GetOp() != agentv1.WorkloadOp_WORKLOAD_OP_STOP {
+			if command.GetDeploymentId() != deploymentID || command.GetOp() != nodev1.WorkloadOp_WORKLOAD_OP_STOP {
 				continue
 			}
 			deployments, err := h.q.ListDeployments(context.Background())
@@ -937,7 +937,7 @@ func ackDeploymentStop(t *testing.T, h *harness, deploymentID, targetDigest stri
 					t.Fatalf("replacement %s created before source stop acknowledgement", deployment.ID)
 				}
 			}
-			h.svc.OnCommandResult(context.Background(), &agentv1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
+			h.svc.OnCommandResult(context.Background(), &nodev1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -970,11 +970,11 @@ func driveReplacementHealthy(t *testing.T, h *harness, targetDigest string) stri
 					continue
 				}
 				acked[command.GetCommandId()] = true
-				h.svc.OnCommandResult(context.Background(), &agentv1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
+				h.svc.OnCommandResult(context.Background(), &nodev1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
 			}
 			row := deploymentRow(t, h, replacementID)
 			if ParseDispatch(row.Dispatch).Get(0) == PhaseStarted {
-				h.svc.OnStateUpdate(context.Background(), "node-a", &agentv1.StateUpdate{
+				h.svc.OnStateUpdate(context.Background(), "node-a", &nodev1.StateUpdate{
 					DeploymentId: replacementID, RunId: row.RunID.String, ContainerId: "replacement", State: "running", Rank: 0,
 				})
 				return replacementID

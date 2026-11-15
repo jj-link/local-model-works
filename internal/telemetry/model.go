@@ -1,7 +1,7 @@
 package telemetry
 
 import (
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 // NodePayload is the typed full-raw node telemetry document stored at both the
@@ -89,7 +89,7 @@ type NodeSample struct {
 // NodePayloadFromProto converts the agent wire telemetry into the typed
 // store document. It excludes the redundant protobuf timestamp (the server
 // buckets by received time) and preserves scalar zero values.
-func NodePayloadFromProto(t *agentv1.Telemetry) NodePayload {
+func NodePayloadFromProto(t *nodev1.Telemetry) NodePayload {
 	p := NodePayload{UptimeSeconds: t.GetUptimeSeconds()}
 	if c := t.GetCpu(); c != nil {
 		p.CPU = &CPUPayload{

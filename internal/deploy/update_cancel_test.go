@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/jj-link/local-model-works/internal/runs"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 // Cancelling after the deployment was restarted on the new recipe stops it and
@@ -54,8 +54,8 @@ func TestRepositoryUpdateCancellationLeavesDeploymentStopped(t *testing.T) {
 	for {
 		for _, sent := range h.nodes.workloadCommands() {
 			command := sent.msg.GetWorkloadCommand()
-			if command.GetDeploymentId() == source.ID && command.GetRunId() == restartRun && command.GetOp() == agentv1.WorkloadOp_WORKLOAD_OP_STOP {
-				h.svc.OnCommandResult(ctx, &agentv1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
+			if command.GetDeploymentId() == source.ID && command.GetRunId() == restartRun && command.GetOp() == nodev1.WorkloadOp_WORKLOAD_OP_STOP {
+				h.svc.OnCommandResult(ctx, &nodev1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
 			}
 		}
 		row := deploymentRow(t, h, source.ID)

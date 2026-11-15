@@ -30,12 +30,12 @@ import (
 	"github.com/jj-link/local-model-works/internal/runs"
 	"github.com/jj-link/local-model-works/internal/runtime"
 	telemetrystore "github.com/jj-link/local-model-works/internal/telemetry"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 // NodeSender delivers commands to one node and reports liveness.
 type NodeSender interface {
-	Send(nodeID string, m *agentv1.ServerMessage) bool
+	Send(nodeID string, m *nodev1.ServerMessage) bool
 	Online(nodeID string) bool
 }
 
@@ -1238,9 +1238,9 @@ func (s *Service) cancelArtifactFetches(depID string, rank int32, nodeID string)
 	s.mu.Unlock()
 	for _, target := range targets {
 		commandID, _ := id.New()
-		s.nodes.Send(nodeID, &agentv1.ServerMessage{Body: &agentv1.ServerMessage_ArtifactCommand{
-			ArtifactCommand: &agentv1.ArtifactCommand{
-				CommandId: commandID, Op: agentv1.ArtifactOp_ARTIFACT_OP_CANCEL, TargetCommandId: target,
+		s.nodes.Send(nodeID, &nodev1.ServerMessage{Body: &nodev1.ServerMessage_ArtifactCommand{
+			ArtifactCommand: &nodev1.ArtifactCommand{
+				CommandId: commandID, Op: nodev1.ArtifactOp_ARTIFACT_OP_CANCEL, TargetCommandId: target,
 			},
 		}})
 	}
@@ -1248,7 +1248,7 @@ func (s *Service) cancelArtifactFetches(depID string, rank int32, nodeID string)
 
 // OnArtifactProgress persists resumable origin-download progress on the
 // owning serve run. Command results remain the terminal authority.
-func (s *Service) OnArtifactProgress(ctx context.Context, progress *agentv1.ArtifactProgress) {
+func (s *Service) OnArtifactProgress(ctx context.Context, progress *nodev1.ArtifactProgress) {
 	command, ok := s.inflightPeek(progress.GetCommandId())
 	if !ok || command.Op != "artifact-fetch" {
 		return
@@ -1273,7 +1273,7 @@ func (s *Service) OnArtifactProgress(ctx context.Context, progress *agentv1.Arti
 
 // OnTransferProgress projects a peer cache copy onto the destination rank's
 // durable serve progress instead of leaving the launch UI at "queued".
-func (s *Service) OnTransferProgress(ctx context.Context, progress *agentv1.TransferProgress) {
+func (s *Service) OnTransferProgress(ctx context.Context, progress *nodev1.TransferProgress) {
 	var transferKey string
 	s.mu.Lock()
 	for key, transferID := range s.transferInflight {
@@ -1429,15 +1429,15 @@ func (s *Service) inflightDrop(depID string, rank int32, operations ...string) {
 	}
 }
 
-func (s *Service) sendWorkload(nodeID, cmdID string, op agentv1.WorkloadOp, depID, runID string, rank int32, spec *runtime.ContainerSpec) bool {
+func (s *Service) sendWorkload(nodeID, cmdID string, op nodev1.WorkloadOp, depID, runID string, rank int32, spec *runtime.ContainerSpec) bool {
 	var specBytes []byte
 	if spec != nil {
 		if b, err := json.Marshal(spec); err == nil {
 			specBytes = b
 		}
 	}
-	return s.nodes.Send(nodeID, &agentv1.ServerMessage{Body: &agentv1.ServerMessage_WorkloadCommand{
-		WorkloadCommand: &agentv1.WorkloadCommand{
+	return s.nodes.Send(nodeID, &nodev1.ServerMessage{Body: &nodev1.ServerMessage_WorkloadCommand{
+		WorkloadCommand: &nodev1.WorkloadCommand{
 			CommandId:     cmdID,
 			Op:            op,
 			DeploymentId:  depID,
@@ -1482,8 +1482,8 @@ func (s *Service) sendExtension(ctx context.Context, row db.GetDeploymentRow, pl
 	if phase == "verify" && runID != "" {
 		_ = s.runs.SetState(ctx, runID, runs.Verifying, "", "")
 	}
-	if !s.nodes.Send(placement.NodeID, &agentv1.ServerMessage{Body: &agentv1.ServerMessage_ExtensionCommand{
-		ExtensionCommand: &agentv1.ExtensionCommand{
+	if !s.nodes.Send(placement.NodeID, &nodev1.ServerMessage{Body: &nodev1.ServerMessage_ExtensionCommand{
+		ExtensionCommand: &nodev1.ExtensionCommand{
 			CommandId: commandID, Phase: phase, DeploymentId: row.ID, RunId: runID, Rank: rank,
 			ContainerSpec: specBytes, TimeoutSeconds: uint32(timeout), OutputLimitBytes: uint32(outputLimit),
 			OutputSchema: outputSchema,
@@ -1501,8 +1501,8 @@ func (s *Service) stopExtension(ctx context.Context, row db.GetDeploymentRow, pl
 	s.inflightDrop(row.ID, rank, "prepare", "verify")
 	commandID, _ := id.New()
 	s.inflightMark(commandID, row.ID, rank, op)
-	if !s.nodes.Send(placement.NodeID, &agentv1.ServerMessage{Body: &agentv1.ServerMessage_ExtensionCommand{
-		ExtensionCommand: &agentv1.ExtensionCommand{
+	if !s.nodes.Send(placement.NodeID, &nodev1.ServerMessage{Body: &nodev1.ServerMessage_ExtensionCommand{
+		ExtensionCommand: &nodev1.ExtensionCommand{
 			CommandId: commandID, Phase: "stop", DeploymentId: row.ID, RunId: runID, Rank: rank,
 		},
 	}}) {
@@ -1635,7 +1635,7 @@ func (s *Service) dispatchReady(ctx context.Context, depID string, rank int32, r
 			s.setServeRankProgress(ctx, runID, rank, map[string]any{"phase": "creating_container"})
 			cmdID, _ := id.New()
 			s.inflightMark(cmdID, depID, rank, "create")
-			_ = s.sendWorkload(nodeID, cmdID, agentv1.WorkloadOp_WORKLOAD_OP_CREATE, depID, runID, rank, spec)
+			_ = s.sendWorkload(nodeID, cmdID, nodev1.WorkloadOp_WORKLOAD_OP_CREATE, depID, runID, rank, spec)
 		case PhaseCreated, PhaseHostPreparing:
 			if s.inflightHas(depID, rank, "host-prepare") {
 				return
@@ -1654,7 +1654,7 @@ func (s *Service) dispatchReady(ctx context.Context, depID string, rank int32, r
 			s.setPhase(ctx, depID, rank, PhaseHostPreparing)
 			cmdID, _ := id.New()
 			s.inflightMark(cmdID, depID, rank, "host-prepare")
-			if !s.sendWorkload(nodeID, cmdID, agentv1.WorkloadOp_WORKLOAD_OP_HOST_PREPARE, depID, runID, rank, spec) {
+			if !s.sendWorkload(nodeID, cmdID, nodev1.WorkloadOp_WORKLOAD_OP_HOST_PREPARE, depID, runID, rank, spec) {
 				s.setServeRankProgress(ctx, runID, rank, map[string]any{"phase": "waiting_for_node"})
 				s.noteDispatch(ctx, depID, diag.Error("workload.node_offline",
 					fmt.Sprintf("node %s offline; host preparation paused until reconnect", nodeID)))
@@ -1679,12 +1679,12 @@ func (s *Service) dispatchReady(ctx context.Context, depID string, rank int32, r
 			s.setServeRankProgress(ctx, runID, rank, map[string]any{"phase": "starting_container"})
 			cmdID, _ := id.New()
 			s.inflightMark(cmdID, depID, rank, "start")
-			_ = s.sendWorkload(nodeID, cmdID, agentv1.WorkloadOp_WORKLOAD_OP_START, depID, runID, rank, spec)
+			_ = s.sendWorkload(nodeID, cmdID, nodev1.WorkloadOp_WORKLOAD_OP_START, depID, runID, rank, spec)
 		case PhaseStarted:
 			s.setServeRankProgress(ctx, runID, rank, map[string]any{"phase": "health_check"})
 			cmdID, _ := id.New()
 			s.inflightMark(cmdID, depID, rank, "inspect")
-			_ = s.sendWorkload(nodeID, cmdID, agentv1.WorkloadOp_WORKLOAD_OP_INSPECT, depID, runID, rank, nil)
+			_ = s.sendWorkload(nodeID, cmdID, nodev1.WorkloadOp_WORKLOAD_OP_INSPECT, depID, runID, rank, nil)
 		case PhaseVerifying:
 			manifest, manifestErr := s.manifestFor(ctx, row.RecipeDigest)
 			if manifestErr != nil || manifest.Verify == nil {
@@ -1722,7 +1722,7 @@ func (s *Service) dispatchReady(ctx context.Context, depID string, rank int32, r
 			}
 			cmdID, _ := id.New()
 			s.inflightMark(cmdID, depID, rank, "stop")
-			_ = s.sendWorkload(nodeID, cmdID, agentv1.WorkloadOp_WORKLOAD_OP_STOP, depID, runID, rank, nil)
+			_ = s.sendWorkload(nodeID, cmdID, nodev1.WorkloadOp_WORKLOAD_OP_STOP, depID, runID, rank, nil)
 		}
 	}
 }
@@ -1806,7 +1806,7 @@ func (s *Service) setPlacementContainer(ctx context.Context, depID string, rank 
 }
 
 // OnCommandResult advances the dispatch state machine for one rank.
-func (s *Service) OnCommandResult(ctx context.Context, cr *agentv1.CommandResult) {
+func (s *Service) OnCommandResult(ctx context.Context, cr *nodev1.CommandResult) {
 	c, ok := s.inflightTake(cr.CommandId)
 	if !ok {
 		return // not ours (library/peers) or already processed
@@ -1957,7 +1957,7 @@ func (s *Service) OnCommandResult(ctx context.Context, cr *agentv1.CommandResult
 		s.wakeWorkerFirstHead(ctx, depID, runID)
 	case "inspect":
 		if cr.Ok {
-			s.OnStateUpdate(ctx, pl.NodeID, &agentv1.StateUpdate{
+			s.OnStateUpdate(ctx, pl.NodeID, &nodev1.StateUpdate{
 				DeploymentId:      depID,
 				RunId:             runID,
 				ContainerId:       cr.ContainerId,
@@ -1968,7 +1968,7 @@ func (s *Service) OnCommandResult(ctx context.Context, cr *agentv1.CommandResult
 				OomKilled:         cr.OomKilled,
 			})
 		} else if isContainerMissing(cr.Error) {
-			s.OnStateUpdate(ctx, pl.NodeID, &agentv1.StateUpdate{
+			s.OnStateUpdate(ctx, pl.NodeID, &nodev1.StateUpdate{
 				DeploymentId:      depID,
 				RunId:             runID,
 				State:             "missing",
@@ -2329,7 +2329,7 @@ func (s *Service) startTransfer(ctx context.Context, art db.Artifact, sourceNode
 		return "", err
 	}
 	// Destination pulls directly from the source's mTLS Connect service.
-	if !s.nodes.Send(destNodeID, &agentv1.ServerMessage{Body: &agentv1.ServerMessage_TransferCommand{
+	if !s.nodes.Send(destNodeID, &nodev1.ServerMessage{Body: &nodev1.ServerMessage_TransferCommand{
 		TransferCommand: prepared.Command,
 	}}) {
 		_ = s.q.UpdateTransferState(ctx, db.UpdateTransferStateParams{
@@ -2667,7 +2667,7 @@ func terminalWorkloadState(state string) bool {
 	}
 }
 
-func workloadFailure(su *agentv1.StateUpdate) (code, message string) {
+func workloadFailure(su *nodev1.StateUpdate) (code, message string) {
 	code = "workload." + su.State
 	if su.OomKilled {
 		code = "workload.oom_killed"
@@ -2737,7 +2737,7 @@ func (s *Service) readinessPassed(ctx context.Context, row db.GetDeploymentRow) 
 	return true, ""
 }
 
-func (s *Service) failWorkload(ctx context.Context, row db.GetDeploymentRow, su *agentv1.StateUpdate) {
+func (s *Service) failWorkload(ctx context.Context, row db.GetDeploymentRow, su *nodev1.StateUpdate) {
 	code, message := workloadFailure(su)
 	resource := fmt.Sprintf("rank:%d", su.Rank)
 	diagnostics := diag.Upsert(
@@ -2780,7 +2780,7 @@ func (s *Service) failWorkload(ctx context.Context, row db.GetDeploymentRow, su 
 }
 
 // OnStateUpdate applies reports only to the deployment's current run.
-func (s *Service) OnStateUpdate(ctx context.Context, nodeID string, su *agentv1.StateUpdate) {
+func (s *Service) OnStateUpdate(ctx context.Context, nodeID string, su *nodev1.StateUpdate) {
 	if su.DeploymentId == "" || su.RunId == "" {
 		return
 	}

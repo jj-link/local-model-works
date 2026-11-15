@@ -15,7 +15,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/artifactidentity"
 	"github.com/jj-link/local-model-works/internal/downloads"
 	"github.com/jj-link/local-model-works/internal/recipe"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 type transferPrefix struct {
@@ -30,8 +30,8 @@ type peerCheckpoint struct {
 	path        string
 }
 
-func (a *Node) transferDestination(command *agentv1.TransferCommand) (string, error) {
-	if command.GetOp() == agentv1.TransferOp_TRANSFER_OP_UNSPECIFIED {
+func (a *Node) transferDestination(command *nodev1.TransferCommand) (string, error) {
+	if command.GetOp() == nodev1.TransferOp_TRANSFER_OP_UNSPECIFIED {
 		rel, err := safeRelativePath(command.GetDestPath())
 		if err != nil {
 			return "", err
@@ -72,7 +72,7 @@ func (a *Node) authorizePeerSource(credential *transferCred) error {
 	}
 	return fmt.Errorf("download.peer_source_unconfigured")
 }
-func (a *Node) transferCheckpoint(command *agentv1.TransferCommand, credential *transferCred) (string, *peerCheckpoint, error) {
+func (a *Node) transferCheckpoint(command *nodev1.TransferCommand, credential *transferCred) (string, *peerCheckpoint, error) {
 	destination, err := a.transferDestination(command)
 	if err != nil {
 		return "", nil, err
@@ -154,7 +154,7 @@ func (c *peerCheckpoint) openPrefix(ctx context.Context, path, rel string, size 
 	}
 	return file, hash, prefix.Offset, nil
 }
-func (a *Node) validateTransferredIdentity(ctx context.Context, identity, root string, entries []*agentv1.FileEntry) error {
+func (a *Node) validateTransferredIdentity(ctx context.Context, identity, root string, entries []*nodev1.FileEntry) error {
 	parsed, err := artifactidentity.Parse(identity)
 	if err != nil {
 		return err

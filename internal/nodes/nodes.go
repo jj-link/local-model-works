@@ -6,7 +6,7 @@ package nodes
 import (
 	"sync"
 
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 // Conn is one live agent session: an outbound message channel plus a done
@@ -14,7 +14,7 @@ import (
 // a closed channel).
 type Conn struct {
 	NodeID    string
-	SendCh    chan *agentv1.ServerMessage
+	SendCh    chan *nodev1.ServerMessage
 	done      chan struct{}
 	closeOnce sync.Once
 }
@@ -23,14 +23,14 @@ type Conn struct {
 func NewConn(nodeID string) *Conn {
 	return &Conn{
 		NodeID: nodeID,
-		SendCh: make(chan *agentv1.ServerMessage, 64),
+		SendCh: make(chan *nodev1.ServerMessage, 64),
 		done:   make(chan struct{}),
 	}
 }
 
 // Send queues a server message. It returns false once the session is
 // closing or has closed.
-func (c *Conn) Send(m *agentv1.ServerMessage) bool {
+func (c *Conn) Send(m *nodev1.ServerMessage) bool {
 	select {
 	case <-c.done:
 		return false
@@ -77,7 +77,7 @@ func (r *Registry) Unregister(conn *Conn) {
 }
 
 // Send delivers a server message to the node's live session, if any.
-func (r *Registry) Send(nodeID string, m *agentv1.ServerMessage) bool {
+func (r *Registry) Send(nodeID string, m *nodev1.ServerMessage) bool {
 	r.mu.Lock()
 	conn := r.conns[nodeID]
 	r.mu.Unlock()
@@ -85,7 +85,7 @@ func (r *Registry) Send(nodeID string, m *agentv1.ServerMessage) bool {
 }
 
 // Broadcast queues a message for every currently connected node.
-func (r *Registry) Broadcast(message *agentv1.ServerMessage) int {
+func (r *Registry) Broadcast(message *nodev1.ServerMessage) int {
 	r.mu.Lock()
 	connections := make([]*Conn, 0, len(r.conns))
 	for _, connection := range r.conns {

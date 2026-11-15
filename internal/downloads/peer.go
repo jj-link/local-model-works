@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/jj-link/local-model-works/internal/db"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 type peerCredential struct {
@@ -63,7 +63,7 @@ func (s *Service) copyPeer(ctx context.Context, row db.DownloadItem, r Resource,
 		s.dispatchMu.Unlock()
 		return CommandOutput{}, failure("download.cancelled", "Peer attempt is no longer active", 409)
 	}
-	sent := s.nodes.Send(r.NodeID, &agentv1.ServerMessage{Body: &agentv1.ServerMessage_TransferCommand{TransferCommand: prepared.Command}})
+	sent := s.nodes.Send(r.NodeID, &nodev1.ServerMessage{Body: &nodev1.ServerMessage_TransferCommand{TransferCommand: prepared.Command}})
 	s.dispatchMu.Unlock()
 	if !sent {
 		return CommandOutput{}, failure("download.node_offline", "Destination went offline before peer acquisition", 409)
@@ -78,7 +78,7 @@ func (s *Service) copyPeer(ctx context.Context, row db.DownloadItem, r Resource,
 		return CommandOutput{}, ctx.Err()
 	}
 }
-func (s *Service) onPeerResult(ctx context.Context, node string, result *agentv1.CommandResult) bool {
+func (s *Service) onPeerResult(ctx context.Context, node string, result *nodev1.CommandResult) bool {
 	s.mu.Lock()
 	w := s.waiters["peer:"+result.CommandId]
 	s.mu.Unlock()
@@ -121,7 +121,7 @@ func (s *Service) cancelPeer(ctx context.Context, row db.DownloadItem, r Resourc
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.waiters, key); s.mu.Unlock() }()
 	s.dispatchMu.Lock()
-	sent := s.nodes.Send(row.NodeID, &agentv1.ServerMessage{Body: &agentv1.ServerMessage_TransferCommand{TransferCommand: &agentv1.TransferCommand{TransferId: command, Op: agentv1.TransferOp_TRANSFER_OP_CANCEL, TargetTransferId: row.TransferID.String}}})
+	sent := s.nodes.Send(row.NodeID, &nodev1.ServerMessage{Body: &nodev1.ServerMessage_TransferCommand{TransferCommand: &nodev1.TransferCommand{TransferId: command, Op: nodev1.TransferOp_TRANSFER_OP_CANCEL, TargetTransferId: row.TransferID.String}}})
 	s.dispatchMu.Unlock()
 	if !sent {
 		return fmt.Errorf("download.node_offline: cancellation pending")
@@ -144,12 +144,12 @@ func (s *Service) CancelTransfer(ctx context.Context, transferID string) (bool, 
 	}
 	return true, s.Cancel(ctx, row.RunID)
 }
-func (s *Service) OnTransferProgress(ctx context.Context, node string, p *agentv1.TransferProgress) bool {
+func (s *Service) OnTransferProgress(ctx context.Context, node string, p *nodev1.TransferProgress) bool {
 	row, err := s.q.GetDownloadItemByTransfer(ctx, db.GetDownloadItemByTransferParams{TransferID: ns(p.TransferId), NodeID: node})
 	if err != nil {
 		return false
 	}
 	total := p.BytesTotal
-	s.OnProgress(ctx, node, &agentv1.DownloadProgress{ItemId: row.ID, CommandId: row.CommandID.String, Phase: "peer-copy", BytesDone: p.BytesDone, BytesTotal: &total})
+	s.OnProgress(ctx, node, &nodev1.DownloadProgress{ItemId: row.ID, CommandId: row.CommandID.String, Phase: "peer-copy", BytesDone: p.BytesDone, BytesTotal: &total})
 	return true
 }

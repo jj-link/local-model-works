@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/jj-link/local-model-works/internal/artifactidentity"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 // PeerRequest is controller-owned input. An optional address is the enrolled
@@ -28,7 +28,7 @@ type PeerRequest struct {
 }
 
 type PreparedPeer struct {
-	Command        *agentv1.TransferCommand
+	Command        *nodev1.TransferCommand
 	CredentialHash []byte
 	TreeSizeBytes  int64
 }
@@ -121,7 +121,7 @@ func (s *Service) preparePeer(ctx context.Context, resource Resource, address, r
 	}
 	raw := []byte(encoded(credential))
 	sum := sha256.Sum256(raw)
-	return &PreparedPeer{Command: &agentv1.TransferCommand{TransferId: transferID, Op: agentv1.TransferOp_TRANSFER_OP_START, Role: "dest", PeerAddress: address, Credential: base64.StdEncoding.EncodeToString(raw), ArtifactIdentity: resource.Identity, SrcPath: resource.SourcePath, DestPath: resource.Destination, TimeoutSeconds: 3600}, CredentialHash: sum[:], TreeSizeBytes: treeSize}, nil
+	return &PreparedPeer{Command: &nodev1.TransferCommand{TransferId: transferID, Op: nodev1.TransferOp_TRANSFER_OP_START, Role: "dest", PeerAddress: address, Credential: base64.StdEncoding.EncodeToString(raw), ArtifactIdentity: resource.Identity, SrcPath: resource.SourcePath, DestPath: resource.Destination, TimeoutSeconds: 3600}, CredentialHash: sum[:], TreeSizeBytes: treeSize}, nil
 }
 
 func peerDestination(identity string, inventory nodeInventory, destination string) (ResourceSpec, error) {

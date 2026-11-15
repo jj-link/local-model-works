@@ -11,7 +11,7 @@ import (
 
 	"github.com/jj-link/local-model-works/internal/recipe"
 	"github.com/jj-link/local-model-works/internal/runs"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 func TestConfigurationChangesTheSameDeployment(t *testing.T) {
@@ -107,8 +107,8 @@ func failLaunch(t *testing.T, h *harness, deploymentID, previousRunID string) {
 	for time.Now().Before(deadline) {
 		for _, sent := range h.nodes.workloadCommands() {
 			command := sent.msg.GetWorkloadCommand()
-			if command.GetDeploymentId() == deploymentID && command.GetRunId() != previousRunID && command.GetOp() != agentv1.WorkloadOp_WORKLOAD_OP_STOP {
-				h.svc.OnCommandResult(context.Background(), &agentv1.CommandResult{CommandId: command.GetCommandId(), Ok: false, Error: "launch failed"})
+			if command.GetDeploymentId() == deploymentID && command.GetRunId() != previousRunID && command.GetOp() != nodev1.WorkloadOp_WORKLOAD_OP_STOP {
+				h.svc.OnCommandResult(context.Background(), &nodev1.CommandResult{CommandId: command.GetCommandId(), Ok: false, Error: "launch failed"})
 				return
 			}
 		}

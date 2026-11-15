@@ -6,14 +6,14 @@ import (
 
 	"github.com/jj-link/local-model-works/internal/runtime"
 	"github.com/jj-link/local-model-works/internal/workerssh"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
-func (a *Node) handleWorkerSSH(ctx context.Context, command *agentv1.WorkerSSHCommand) {
+func (a *Node) handleWorkerSSH(ctx context.Context, command *nodev1.WorkerSSHCommand) {
 	if command == nil || command.GetCommandId() == "" {
 		return
 	}
-	result := &agentv1.CommandResult{CommandId: command.GetCommandId()}
+	result := &nodev1.CommandResult{CommandId: command.GetCommandId()}
 	if !runtime.UpstreamEnabled(a.rt) {
 		result.Error = "worker SSH checks require the head agent administrator's host-execution opt-in"
 	} else {
@@ -29,5 +29,5 @@ func (a *Node) handleWorkerSSH(ctx context.Context, command *agentv1.WorkerSSHCo
 			result.Error = err.Error()
 		}
 	}
-	a.send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_CommandResult{CommandResult: result}})
+	a.send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_CommandResult{CommandResult: result}})
 }

@@ -9,7 +9,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/commands"
 	"github.com/jj-link/local-model-works/internal/id"
 	"github.com/jj-link/local-model-works/internal/nodes"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 // Client is bound to one managed workload identity on one node.
@@ -31,7 +31,7 @@ func New(nodesRegistry *nodes.Registry, broker *commands.Broker, nodeID, deploym
 }
 
 // Do sends one exact workload operation and waits for that command's acknowledgement.
-func (c *Client) Do(ctx context.Context, op agentv1.WorkloadOp, specJSON []byte, timeout time.Duration) (*agentv1.CommandResult, error) {
+func (c *Client) Do(ctx context.Context, op nodev1.WorkloadOp, specJSON []byte, timeout time.Duration) (*nodev1.CommandResult, error) {
 	if c == nil || c.nodes == nil || c.commands == nil || c.nodeID == "" || (c.deploymentID == "" && c.runID == "") || c.rank < 0 {
 		return nil, fmt.Errorf("workload.client_invalid")
 	}
@@ -39,8 +39,8 @@ func (c *Client) Do(ctx context.Context, op agentv1.WorkloadOp, specJSON []byte,
 	if err != nil {
 		return nil, err
 	}
-	message := &agentv1.ServerMessage{Body: &agentv1.ServerMessage_WorkloadCommand{
-		WorkloadCommand: &agentv1.WorkloadCommand{
+	message := &nodev1.ServerMessage{Body: &nodev1.ServerMessage_WorkloadCommand{
+		WorkloadCommand: &nodev1.WorkloadCommand{
 			CommandId: commandID, Op: op, DeploymentId: c.deploymentID,
 			RunId: c.runID, Rank: c.rank, ContainerSpec: specJSON,
 		},

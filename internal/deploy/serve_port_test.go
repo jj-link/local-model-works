@@ -11,7 +11,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/db"
 	"github.com/jj-link/local-model-works/internal/recipe"
 	"github.com/jj-link/local-model-works/internal/runtime"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 const nodePortManifest = `{
@@ -48,7 +48,7 @@ func createdSpec(t *testing.T, h *harness, deploymentID string) runtime.Containe
 	t.Helper()
 	for _, sent := range h.nodes.workloadCommands() {
 		command := sent.msg.GetWorkloadCommand()
-		if command.GetDeploymentId() != deploymentID || command.GetOp() != agentv1.WorkloadOp_WORKLOAD_OP_CREATE {
+		if command.GetDeploymentId() != deploymentID || command.GetOp() != nodev1.WorkloadOp_WORKLOAD_OP_CREATE {
 			continue
 		}
 		var spec runtime.ContainerSpec
@@ -121,7 +121,7 @@ func TestServePortLabelPinsSingleNodeDeployment(t *testing.T) {
 	if _, err := h.dbh.ExecContext(ctx, "UPDATE deployments SET endpoint = NULL WHERE id = ?", dep.ID); err != nil {
 		t.Fatal(err)
 	}
-	h.svc.OnStateUpdate(ctx, "labelled", &agentv1.StateUpdate{DeploymentId: dep.ID, RunId: dep.RunID, Rank: 0, ContainerId: "c", State: "running"})
+	h.svc.OnStateUpdate(ctx, "labelled", &nodev1.StateUpdate{DeploymentId: dep.ID, RunId: dep.RunID, Rank: 0, ContainerId: "c", State: "running"})
 	if got := deploymentRow(t, h, dep.ID).Endpoint.String; got != "100.86.3.45:8003" {
 		t.Fatalf("recovered endpoint = %q", got)
 	}
@@ -164,7 +164,7 @@ func TestRestartKeepsFrozenServePort(t *testing.T) {
 		if _, err := h.dbh.ExecContext(ctx, "UPDATE deployments SET dispatch=?, observed_state='healthy' WHERE id=?", `{"0":"started"}`, dep.ID); err != nil {
 			t.Fatal(err)
 		}
-		h.svc.OnStateUpdate(ctx, "spark", &agentv1.StateUpdate{DeploymentId: dep.ID, RunId: runID, ContainerId: "c", State: "exited", Rank: 0, ExitCode: 1})
+		h.svc.OnStateUpdate(ctx, "spark", &nodev1.StateUpdate{DeploymentId: dep.ID, RunId: runID, ContainerId: "c", State: "exited", Rank: 0, ExitCode: 1})
 	}
 	restart := func(wantPort string) string {
 		t.Helper()

@@ -28,8 +28,8 @@ import (
 
 	"github.com/jj-link/local-model-works/internal/ca"
 	"github.com/jj-link/local-model-works/internal/downloads"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
-	agentv1connect "github.com/jj-link/local-model-works/proto/agent/v1/agentv1connect"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
+	nodev1connect "github.com/jj-link/local-model-works/proto/node/v1/nodev1connect"
 )
 
 const (
@@ -63,7 +63,7 @@ func (c *transferCred) canonicalJSON() []byte {
 
 type transferSession struct {
 	credential string
-	files      map[string]*agentv1.FileEntry
+	files      map[string]*nodev1.FileEntry
 	scope      string
 	finished   map[string]bool
 }
@@ -145,7 +145,7 @@ func (a *Node) newTransferService(ctx context.Context) (*transferService, error)
 		a: a, ln: listener, cancel: cancel,
 		active: map[string]*transferSession{}, used: map[string]bool{},
 	}
-	pattern, handler := agentv1connect.NewPeerTransferServiceHandler(service)
+	pattern, handler := nodev1connect.NewPeerTransferServiceHandler(service)
 	mux := http.NewServeMux()
 	mux.Handle(pattern, peerCertificateMiddleware(handler))
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
@@ -229,7 +229,7 @@ func (t *transferService) authorize(ctx context.Context, transferID, encoded str
 	return credential, nil
 }
 
-func (t *transferService) Manifest(ctx context.Context, request *connect.Request[agentv1.ManifestRequest]) (*connect.Response[agentv1.ManifestResponse], error) {
+func (t *transferService) Manifest(ctx context.Context, request *connect.Request[nodev1.ManifestRequest]) (*connect.Response[nodev1.ManifestResponse], error) {
 	credential, err := t.authorize(ctx, request.Msg.GetTransferId(), request.Msg.GetCredential())
 	if err != nil {
 		return nil, connect.NewError(connect.CodePermissionDenied, err)
@@ -237,7 +237,7 @@ func (t *transferService) Manifest(ctx context.Context, request *connect.Request
 	if filepath.Clean(request.Msg.GetPath()) != filepath.Clean(credential.SrcPath) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("source path mismatch"))
 	}
-	var entries []*agentv1.FileEntry
+	var entries []*nodev1.FileEntry
 	var total uint64
 	var treeDigest string
 	if credential.Identity != "" {
@@ -268,24 +268,24 @@ func (t *transferService) Manifest(ctx context.Context, request *connect.Request
 	if existing := t.active[credential.TransferID]; existing != nil && existing.scope != scope {
 		return nil, connect.NewError(connect.CodePermissionDenied, fmt.Errorf("credential scope changed"))
 	}
-	files := make(map[string]*agentv1.FileEntry, len(entries))
+	files := make(map[string]*nodev1.FileEntry, len(entries))
 	for _, entry := range entries {
 		files[entry.Path] = entry
 	}
 	t.active[credential.TransferID] = &transferSession{
 		credential: credential.Signature, scope: scope, files: files, finished: map[string]bool{},
 	}
-	return connect.NewResponse(&agentv1.ManifestResponse{Files: entries, TotalBytes: total, TreeDigest: treeDigest}), nil
+	return connect.NewResponse(&nodev1.ManifestResponse{Files: entries, TotalBytes: total, TreeDigest: treeDigest}), nil
 }
 
-func (t *transferService) ReadChunk(ctx context.Context, request *connect.Request[agentv1.ReadChunkRequest]) (*connect.Response[agentv1.ReadChunkResponse], error) {
+func (t *transferService) ReadChunk(ctx context.Context, request *connect.Request[nodev1.ReadChunkRequest]) (*connect.Response[nodev1.ReadChunkResponse], error) {
 	credential, err := t.authorize(ctx, request.Msg.GetTransferId(), request.Msg.GetCredential())
 	if err != nil {
 		return nil, connect.NewError(connect.CodePermissionDenied, err)
 	}
 	t.mu.Lock()
 	session := t.active[credential.TransferID]
-	var entry *agentv1.FileEntry
+	var entry *nodev1.FileEntry
 	if session != nil && session.credential == credential.Signature {
 		entry = session.files[request.Msg.GetPath()]
 	}
@@ -335,10 +335,10 @@ func (t *transferService) ReadChunk(ctx context.Context, request *connect.Reques
 		}
 		t.mu.Unlock()
 	}
-	return connect.NewResponse(&agentv1.ReadChunkResponse{Data: data, Offset: request.Msg.GetOffset(), Eof: eof}), nil
+	return connect.NewResponse(&nodev1.ReadChunkResponse{Data: data, Offset: request.Msg.GetOffset(), Eof: eof}), nil
 }
 
-func regularFileCount(files map[string]*agentv1.FileEntry) int {
+func regularFileCount(files map[string]*nodev1.FileEntry) int {
 	count := 0
 	for _, entry := range files {
 		if entry.GetSymlinkTarget() == "" {
@@ -348,7 +348,7 @@ func regularFileCount(files map[string]*agentv1.FileEntry) int {
 	return count
 }
 
-func collectManifest(ctx context.Context, root, contain string) ([]*agentv1.FileEntry, uint64, string, error) {
+func collectManifest(ctx context.Context, root, contain string) ([]*nodev1.FileEntry, uint64, string, error) {
 	root = filepath.Clean(root)
 	if !pathWithin(root, contain) {
 		return nil, 0, "", fmt.Errorf("source escapes containment root")
@@ -366,12 +366,12 @@ func collectManifest(ctx context.Context, root, contain string) ([]*agentv1.File
 		if err != nil {
 			return nil, 0, "", err
 		}
-		entry := &agentv1.FileEntry{Path: transferRootFile, Size: uint64(size), Mode: uint32(rootInfo.Mode().Perm()), Sha256: digest}
+		entry := &nodev1.FileEntry{Path: transferRootFile, Size: uint64(size), Mode: uint32(rootInfo.Mode().Perm()), Sha256: digest}
 		tree := sha256.New()
 		fmt.Fprintf(tree, "%s\x00%d\x00%s\x00\n", entry.Path, entry.Size, entry.Sha256)
-		return []*agentv1.FileEntry{entry}, uint64(size), "sha256:" + hex.EncodeToString(tree.Sum(nil)), nil
+		return []*nodev1.FileEntry{entry}, uint64(size), "sha256:" + hex.EncodeToString(tree.Sum(nil)), nil
 	}
-	var entries []*agentv1.FileEntry
+	var entries []*nodev1.FileEntry
 	var total uint64
 	err = filepath.WalkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -396,7 +396,7 @@ func collectManifest(ctx context.Context, root, contain string) ([]*agentv1.File
 			if err != nil || !pathWithin(resolved, contain) {
 				return fmt.Errorf("symlink %s escapes source", rel)
 			}
-			entries = append(entries, &agentv1.FileEntry{Path: filepath.ToSlash(rel), Mode: uint32(os.ModeSymlink), SymlinkTarget: filepath.ToSlash(target)})
+			entries = append(entries, &nodev1.FileEntry{Path: filepath.ToSlash(rel), Mode: uint32(os.ModeSymlink), SymlinkTarget: filepath.ToSlash(target)})
 			return nil
 		}
 		info, err := entry.Info()
@@ -408,7 +408,7 @@ func collectManifest(ctx context.Context, root, contain string) ([]*agentv1.File
 			return err
 		}
 		total += uint64(read)
-		entries = append(entries, &agentv1.FileEntry{
+		entries = append(entries, &nodev1.FileEntry{
 			Path: filepath.ToSlash(rel), Size: uint64(read), Mode: uint32(info.Mode().Perm()),
 			Sha256: digest,
 		})
@@ -446,8 +446,8 @@ func makeTransferredArtifactMountable(root string) error {
 	})
 }
 
-func (a *Node) handleTransfer(ctx context.Context, command *agentv1.TransferCommand) {
-	if command.GetOp() == agentv1.TransferOp_TRANSFER_OP_CANCEL {
+func (a *Node) handleTransfer(ctx context.Context, command *nodev1.TransferCommand) {
+	if command.GetOp() == nodev1.TransferOp_TRANSFER_OP_CANCEL {
 		at, err := a.cancelAcquisition(ctx, command.GetTargetTransferId())
 		var output []byte
 		if at != nil {
@@ -456,7 +456,7 @@ func (a *Node) handleTransfer(ctx context.Context, command *agentv1.TransferComm
 		a.downloadResult(command.GetTransferId(), output, err)
 		return
 	}
-	if command.GetOp() == agentv1.TransferOp_TRANSFER_OP_STATUS {
+	if command.GetOp() == nodev1.TransferOp_TRANSFER_OP_STATUS {
 		a.acquisitionMu.Lock()
 		at, err := a.loadAcquisition(command.GetTargetTransferId())
 		var output []byte
@@ -469,7 +469,7 @@ func (a *Node) handleTransfer(ctx context.Context, command *agentv1.TransferComm
 		a.downloadResult(command.GetTransferId(), output, err)
 		return
 	}
-	if command.GetOp() != agentv1.TransferOp_TRANSFER_OP_START && command.GetOp() != agentv1.TransferOp_TRANSFER_OP_UNSPECIFIED {
+	if command.GetOp() != nodev1.TransferOp_TRANSFER_OP_START && command.GetOp() != nodev1.TransferOp_TRANSFER_OP_UNSPECIFIED {
 		a.downloadResult(command.GetTransferId(), nil, fmt.Errorf("download.transfer_operation_invalid"))
 		return
 	}
@@ -517,7 +517,7 @@ func (a *Node) handleTransfer(ctx context.Context, command *agentv1.TransferComm
 	a.downloadResult(command.GetTransferId(), output, err)
 }
 
-func (a *Node) pullTransfer(ctx context.Context, command *agentv1.TransferCommand) error {
+func (a *Node) pullTransfer(ctx context.Context, command *nodev1.TransferCommand) error {
 	timeout := command.GetTimeoutSeconds()
 	if timeout == 0 {
 		timeout = 900
@@ -535,7 +535,7 @@ func (a *Node) pullTransfer(ctx context.Context, command *agentv1.TransferComman
 	if err := a.verifyCredential(credential); err != nil {
 		return err
 	}
-	if command.GetOp() == agentv1.TransferOp_TRANSFER_OP_START && (credential.Operation != "start" || credential.Identity != command.GetArtifactIdentity() || credential.TreeDigest == "" || credential.SourceDigest != credential.TreeDigest) {
+	if command.GetOp() == nodev1.TransferOp_TRANSFER_OP_START && (credential.Operation != "start" || credential.Identity != command.GetArtifactIdentity() || credential.TreeDigest == "" || credential.SourceDigest != credential.TreeDigest) {
 		return fmt.Errorf("download.transfer_identity_unbound")
 	}
 	nodeCert := a.certSnapshot()
@@ -560,8 +560,8 @@ func (a *Node) pullTransfer(ctx context.Context, command *agentv1.TransferComman
 		NextProtos: []string{"h2"},
 	}
 	httpClient := &http.Client{Transport: &http2.Transport{TLSClientConfig: tlsConfig}}
-	client := agentv1connect.NewPeerTransferServiceClient(httpClient, "https://"+command.GetPeerAddress())
-	manifestResponse, err := client.Manifest(ctx, connect.NewRequest(&agentv1.ManifestRequest{
+	client := nodev1connect.NewPeerTransferServiceClient(httpClient, "https://"+command.GetPeerAddress())
+	manifestResponse, err := client.Manifest(ctx, connect.NewRequest(&nodev1.ManifestRequest{
 		TransferId: command.GetTransferId(), Credential: command.GetCredential(), Path: credential.SrcPath,
 	}))
 	if err != nil {
@@ -599,7 +599,7 @@ func (a *Node) pullTransfer(ctx context.Context, command *agentv1.TransferComman
 		}
 		done += offset
 		for offset < entry.GetSize() {
-			response, err := client.ReadChunk(ctx, connect.NewRequest(&agentv1.ReadChunkRequest{
+			response, err := client.ReadChunk(ctx, connect.NewRequest(&nodev1.ReadChunkRequest{
 				TransferId: command.GetTransferId(), Credential: command.GetCredential(), Path: entry.GetPath(),
 				Offset: offset, Length: transferChunkSize,
 			}))
@@ -703,8 +703,8 @@ func (a *Node) pullTransfer(ctx context.Context, command *agentv1.TransferComman
 	if err := os.Remove(checkpoint.path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	a.send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_PlacementReport{
-		PlacementReport: &agentv1.PlacementReport{
+	a.send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_PlacementReport{
+		PlacementReport: &nodev1.PlacementReport{
 			ArtifactId: credential.ArtifactID, Path: final, State: "valid",
 			VerifiedAt: timestamppb.Now(), SizeBytes: manifestResponse.Msg.GetTotalBytes(),
 		},
@@ -759,15 +759,15 @@ func matchesFileDigest(ctx context.Context, path, want string) bool {
 }
 
 func (a *Node) sendTransferProgress(transferID string, done, total uint64) {
-	a.send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_TransferProgress{
-		TransferProgress: &agentv1.TransferProgress{TransferId: transferID, BytesDone: done, BytesTotal: total},
+	a.send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_TransferProgress{
+		TransferProgress: &nodev1.TransferProgress{TransferId: transferID, BytesDone: done, BytesTotal: total},
 	}})
 }
 
 func (a *Node) transferError(transferID, message string) {
 	log.Printf("agent: transfer %s: %s", transferID, message)
-	a.send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_Ack{
-		Ack: &agentv1.Ack{CommandId: transferID, Ok: false, Error: message},
+	a.send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_Ack{
+		Ack: &nodev1.Ack{CommandId: transferID, Ok: false, Error: message},
 	}})
 }
 

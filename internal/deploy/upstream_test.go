@@ -15,7 +15,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/runs"
 	"github.com/jj-link/local-model-works/internal/runtime"
 	"github.com/jj-link/local-model-works/internal/sourceconfig"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 const upstreamClusterManifest = `{
@@ -125,14 +125,14 @@ func TestUpstreamCoordinatorWaitsForArmedObserverAndObservedHealth(t *testing.T)
 	deployment := h.createDeployment(t, "recipe-upstream", upstreamPlacements()...)
 	for _, sent := range h.nodes.workloadCommands() {
 		command := sent.msg.GetWorkloadCommand()
-		if command.GetOp() == agentv1.WorkloadOp_WORKLOAD_OP_CREATE {
-			h.svc.OnCommandResult(ctx, &agentv1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
+		if command.GetOp() == nodev1.WorkloadOp_WORKLOAD_OP_CREATE {
+			h.svc.OnCommandResult(ctx, &nodev1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
 		}
 	}
-	var observerStart *agentv1.WorkloadCommand
+	var observerStart *nodev1.WorkloadCommand
 	for _, sent := range h.nodes.workloadCommands() {
 		command := sent.msg.GetWorkloadCommand()
-		if command.GetOp() != agentv1.WorkloadOp_WORKLOAD_OP_START {
+		if command.GetOp() != nodev1.WorkloadOp_WORKLOAD_OP_START {
 			continue
 		}
 		if sent.nodeID == "head" {
@@ -143,32 +143,32 @@ func TestUpstreamCoordinatorWaitsForArmedObserverAndObservedHealth(t *testing.T)
 	if observerStart == nil {
 		t.Fatal("observer was not armed")
 	}
-	h.svc.OnCommandResult(ctx, &agentv1.CommandResult{CommandId: observerStart.GetCommandId(), Ok: true})
+	h.svc.OnCommandResult(ctx, &nodev1.CommandResult{CommandId: observerStart.GetCommandId(), Ok: true})
 	if got := runState(t, h, deployment.RunID); got != string(runs.Waiting) {
 		t.Fatalf("observer worker spawn marked serving run %s", got)
 	}
 	for _, sent := range h.nodes.workloadCommands() {
-		if sent.nodeID == "head" && sent.msg.GetWorkloadCommand().GetOp() == agentv1.WorkloadOp_WORKLOAD_OP_START {
+		if sent.nodeID == "head" && sent.msg.GetWorkloadCommand().GetOp() == nodev1.WorkloadOp_WORKLOAD_OP_START {
 			t.Fatal("coordinator started before observer setup completed")
 		}
 	}
-	h.svc.OnStateUpdate(ctx, "worker", &agentv1.StateUpdate{DeploymentId: deployment.ID, RunId: deployment.RunID, Rank: 1, State: "observing"})
-	var headStart *agentv1.WorkloadCommand
+	h.svc.OnStateUpdate(ctx, "worker", &nodev1.StateUpdate{DeploymentId: deployment.ID, RunId: deployment.RunID, Rank: 1, State: "observing"})
+	var headStart *nodev1.WorkloadCommand
 	for _, sent := range h.nodes.workloadCommands() {
 		command := sent.msg.GetWorkloadCommand()
-		if sent.nodeID == "head" && command.GetOp() == agentv1.WorkloadOp_WORKLOAD_OP_START {
+		if sent.nodeID == "head" && command.GetOp() == nodev1.WorkloadOp_WORKLOAD_OP_START {
 			headStart = command
 		}
 	}
 	if headStart == nil {
 		t.Fatal("armed observer did not wake coordinator")
 	}
-	h.svc.OnCommandResult(ctx, &agentv1.CommandResult{CommandId: headStart.GetCommandId(), Ok: true})
-	h.svc.OnStateUpdate(ctx, "head", &agentv1.StateUpdate{DeploymentId: deployment.ID, RunId: deployment.RunID, Rank: 0, State: "running"})
+	h.svc.OnCommandResult(ctx, &nodev1.CommandResult{CommandId: headStart.GetCommandId(), Ok: true})
+	h.svc.OnStateUpdate(ctx, "head", &nodev1.StateUpdate{DeploymentId: deployment.ID, RunId: deployment.RunID, Rank: 0, State: "running"})
 	if got := runState(t, h, deployment.RunID); got != string(runs.Waiting) {
 		t.Fatalf("serving run became %s before worker container observation", got)
 	}
-	h.svc.OnStateUpdate(ctx, "worker", &agentv1.StateUpdate{DeploymentId: deployment.ID, RunId: deployment.RunID, Rank: 1, State: "running"})
+	h.svc.OnStateUpdate(ctx, "worker", &nodev1.StateUpdate{DeploymentId: deployment.ID, RunId: deployment.RunID, Rank: 1, State: "running"})
 	if got := runState(t, h, deployment.RunID); got != string(runs.Running) {
 		t.Fatalf("independently observed service remains %s", got)
 	}
@@ -185,7 +185,7 @@ func TestUpstreamRestartRetainsReviewedPeerInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	for rank, node := range []string{"head", "worker"} {
-		h.svc.OnStateUpdate(ctx, node, &agentv1.StateUpdate{DeploymentId: deployment.ID, RunId: deployment.RunID, Rank: int32(rank), State: "missing"})
+		h.svc.OnStateUpdate(ctx, node, &nodev1.StateUpdate{DeploymentId: deployment.ID, RunId: deployment.RunID, Rank: int32(rank), State: "missing"})
 	}
 	setUpstreamNodeInventory(t, h, "worker", "198.51.100.2", true)
 	restarted, err := h.svc.Start(ctx, deployment.ID)

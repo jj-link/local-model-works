@@ -32,8 +32,8 @@ import (
 	"github.com/jj-link/local-model-works/internal/runs"
 	"github.com/jj-link/local-model-works/internal/servingtelemetry"
 	"github.com/jj-link/local-model-works/internal/telemetry"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
-	agentv1connect "github.com/jj-link/local-model-works/proto/agent/v1/agentv1connect"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
+	nodev1connect "github.com/jj-link/local-model-works/proto/node/v1/nodev1connect"
 )
 
 type peerCertKey struct{}
@@ -73,10 +73,10 @@ func (s *Server) StartAgentListener(ctx context.Context) (string, error) {
 	})
 	mux.Get("/packages/{digest}/layer", s.handlePackageLayer)
 	mux.Get("/packages/{digest}/{part:manifest|config}", s.handlePackageMetadata)
-	if p, h := agentv1connect.NewEnrollmentServiceHandler(s); p != "" {
+	if p, h := nodev1connect.NewEnrollmentServiceHandler(s); p != "" {
 		mux.Mount(p, h)
 	}
-	if p, h := agentv1connect.NewAgentServiceHandler(s); p != "" {
+	if p, h := nodev1connect.NewNodeServiceHandler(s); p != "" {
 		mux.Mount(p, h)
 	}
 	ln, err := net.Listen("tcp", s.cfg.NodeAddr)
@@ -157,7 +157,7 @@ func serverSans(names string) ([]string, []net.IP) {
 // Enroll exchanges a one-time token and the agent's self-generated public
 // key for a node certificate. The node row is created (pending approval);
 // the credential stores the public key and serial for certificate rotation.
-func (s *Server) Enroll(ctx context.Context, req *connect.Request[agentv1.EnrollRequest]) (*connect.Response[agentv1.EnrollResponse], error) {
+func (s *Server) Enroll(ctx context.Context, req *connect.Request[nodev1.EnrollRequest]) (*connect.Response[nodev1.EnrollResponse], error) {
 	r := req.Msg
 	if r.GetCaFingerprint() != s.ca.Fingerprint() {
 		return nil, connect.NewError(connect.CodeUnauthenticated,
@@ -229,7 +229,7 @@ func (s *Server) Enroll(ctx context.Context, req *connect.Request[agentv1.Enroll
 	s.bus.Publish(ctx, "node.enrolled", nodeID, mustJSON(map[string]any{
 		"node_id": nodeID, "display_name": displayName,
 	}))
-	return connect.NewResponse(&agentv1.EnrollResponse{
+	return connect.NewResponse(&nodev1.EnrollResponse{
 		NodeId:               nodeID,
 		NodeCertificatePem:   string(certPEM),
 		CaCertificatePem:     string(s.ca.PEMCert()),
@@ -240,7 +240,7 @@ func (s *Server) Enroll(ctx context.Context, req *connect.Request[agentv1.Enroll
 
 // Session is the per-node bidirectional control channel: heartbeat,
 // inventory, telemetry, command results, state updates, logs, placements,
-func (s *Server) Session(ctx context.Context, stream *connect.BidiStream[agentv1.AgentMessage, agentv1.ServerMessage]) error {
+func (s *Server) Session(ctx context.Context, stream *connect.BidiStream[nodev1.NodeMessage, nodev1.ServerMessage]) error {
 	leaf := peerCertFrom(ctx)
 	if leaf == nil {
 		return connect.NewError(connect.CodeUnauthenticated, errors.New("node client certificate required"))
@@ -311,8 +311,8 @@ func (s *Server) Session(ctx context.Context, stream *connect.BidiStream[agentv1
 	// Reconcile: tell the agent which active deployments it must host,
 	// then re-drive dispatch from persisted phases (idempotent).
 	if refs := s.reconcileDeployments(ctx, nodeID); len(refs) > 0 {
-		conn.Send(&agentv1.ServerMessage{Body: &agentv1.ServerMessage_ReconcileRequest{
-			ReconcileRequest: &agentv1.ReconcileRequest{Deployments: refs, Reason: "reconnect"},
+		conn.Send(&nodev1.ServerMessage{Body: &nodev1.ServerMessage_ReconcileRequest{
+			ReconcileRequest: &nodev1.ReconcileRequest{Deployments: refs, Reason: "reconnect"},
 		}})
 	}
 	s.deploys.Converge(ctx, nodeID)
@@ -357,7 +357,7 @@ func (s *Server) Session(ctx context.Context, stream *connect.BidiStream[agentv1
 			break
 		}
 		switch body := msg.GetBody().(type) {
-		case *agentv1.AgentMessage_Heartbeat:
+		case *nodev1.NodeMessage_Heartbeat:
 			now := time.Now()
 			hbMu.Lock()
 			lastHB = now
@@ -379,13 +379,13 @@ func (s *Server) Session(ctx context.Context, stream *connect.BidiStream[agentv1
 					go s.env.Downloads.OnReconnect(ctx, nodeID)
 				}
 			}
-			conn.Send(&agentv1.ServerMessage{Body: &agentv1.ServerMessage_HeartbeatAck{
-				HeartbeatAck: &agentv1.HeartbeatAck{
+			conn.Send(&nodev1.ServerMessage{Body: &nodev1.ServerMessage_HeartbeatAck{
+				HeartbeatAck: &nodev1.HeartbeatAck{
 					ServerTime:          timestamppb.New(now),
 					TelemetryIntervalMs: 5000,
 				},
 			}})
-		case *agentv1.AgentMessage_Inventory:
+		case *nodev1.NodeMessage_Inventory:
 			data, err := json.Marshal(body.Inventory)
 			if err == nil {
 				if err := s.q.SetNodeInventory(ctx, db.SetNodeInventoryParams{
@@ -397,7 +397,7 @@ func (s *Server) Session(ctx context.Context, stream *connect.BidiStream[agentv1
 					_ = s.fabrics.RevalidateNode(ctx, nodeID)
 				}
 			}
-		case *agentv1.AgentMessage_Telemetry:
+		case *nodev1.NodeMessage_Telemetry:
 			payload := telemetry.NodePayloadFromProto(body.Telemetry)
 			_ = s.telemetry.IngestNode(ctx, nodeID, body.Telemetry.GetAt().AsTime(), payload)
 			if serving := body.Telemetry.GetServing(); len(serving) > 0 {
@@ -409,7 +409,7 @@ func (s *Server) Session(ctx context.Context, stream *connect.BidiStream[agentv1
 				}
 				_ = s.serving.IngestAgent(ctx, nodeID, samples, time.Now())
 			}
-		case *agentv1.AgentMessage_CommandResult:
+		case *nodev1.NodeMessage_CommandResult:
 			if s.env.Downloads.OnResult(ctx, nodeID, body.CommandResult) {
 				continue
 			}
@@ -419,23 +419,23 @@ func (s *Server) Session(ctx context.Context, stream *connect.BidiStream[agentv1
 			s.bus.Publish(ctx, "run.command_result", nodeID, mustJSON(body.CommandResult))
 			s.commands.Deliver(body.CommandResult)
 			s.deploys.OnCommandResult(ctx, body.CommandResult)
-		case *agentv1.AgentMessage_StateUpdate:
+		case *nodev1.NodeMessage_StateUpdate:
 			s.applyStateUpdate(ctx, nodeID, body.StateUpdate)
-		case *agentv1.AgentMessage_LogChunk:
+		case *nodev1.NodeMessage_LogChunk:
 			if err := s.receiveLog(conn, body.LogChunk, logReplays); err != nil {
 				return connect.NewError(connect.CodeInternal, err)
 			}
-		case *agentv1.AgentMessage_PlacementReport:
+		case *nodev1.NodeMessage_PlacementReport:
 			s.applyPlacementReport(ctx, nodeID, body.PlacementReport)
-		case *agentv1.AgentMessage_TransferProgress:
+		case *nodev1.NodeMessage_TransferProgress:
 			s.applyTransferProgress(ctx, nodeID, body.TransferProgress)
-		case *agentv1.AgentMessage_DownloadProgress:
+		case *nodev1.NodeMessage_DownloadProgress:
 			s.env.Downloads.OnProgress(ctx, nodeID, body.DownloadProgress)
-		case *agentv1.AgentMessage_ArtifactProgress:
+		case *nodev1.NodeMessage_ArtifactProgress:
 			s.deploys.OnArtifactProgress(ctx, body.ArtifactProgress)
-		case *agentv1.AgentMessage_RotateCertificate:
+		case *nodev1.NodeMessage_RotateCertificate:
 			s.rotateCertificate(ctx, nodeID, conn)
-		case *agentv1.AgentMessage_Ack:
+		case *nodev1.NodeMessage_Ack:
 			s.bus.Publish(ctx, "run.command_ack", nodeID, mustJSON(body.Ack))
 			if !body.Ack.GetOk() {
 				s.deploys.OnTransferResult(ctx, body.Ack.GetCommandId(), body.Ack.GetError())
@@ -464,12 +464,12 @@ func (s *Server) markOffline(ctx context.Context, nodeID string) {
 
 // reconcileDeployments lists the unresolved deployments whose placement
 // includes the node.
-func (s *Server) reconcileDeployments(ctx context.Context, nodeID string) []*agentv1.DeploymentRef {
+func (s *Server) reconcileDeployments(ctx context.Context, nodeID string) []*nodev1.DeploymentRef {
 	deps, err := s.q.ListDeployments(ctx)
 	if err != nil {
 		return nil
 	}
-	var refs []*agentv1.DeploymentRef
+	var refs []*nodev1.DeploymentRef
 	for _, d := range deps {
 		if !deploymentNeedsReconcile(d.DesiredState, d.ObservedState) {
 			continue
@@ -478,7 +478,7 @@ func (s *Server) reconcileDeployments(ctx context.Context, nodeID string) []*age
 		if len(ps.RanksOnNode(nodeID)) == 0 {
 			continue
 		}
-		refs = append(refs, &agentv1.DeploymentRef{
+		refs = append(refs, &nodev1.DeploymentRef{
 			DeploymentId: d.ID,
 			DesiredState: d.DesiredState,
 		})
@@ -492,7 +492,7 @@ func deploymentNeedsReconcile(desired, observed string) bool {
 
 // applyStateUpdate delegates container-state handling to the deploy
 // service (observed state, run failure, stop confirmation).
-func (s *Server) applyStateUpdate(ctx context.Context, nodeID string, su *agentv1.StateUpdate) {
+func (s *Server) applyStateUpdate(ctx context.Context, nodeID string, su *nodev1.StateUpdate) {
 	s.deploys.OnStateUpdate(ctx, nodeID, su)
 }
 
@@ -503,7 +503,7 @@ type logReplay struct {
 	final   bool
 }
 
-func (s *Server) receiveLog(conn *nodes.Conn, lc *agentv1.LogChunk, pending map[string]logReplay) error {
+func (s *Server) receiveLog(conn *nodes.Conn, lc *nodev1.LogChunk, pending map[string]logReplay) error {
 	next, err := s.appendLog(lc)
 	gap := errors.Is(err, runs.ErrLogGap)
 	if err != nil && !gap {
@@ -537,7 +537,7 @@ func (s *Server) receiveLog(conn *nodes.Conn, lc *agentv1.LogChunk, pending map[
 	return nil
 }
 
-func (s *Server) appendLog(lc *agentv1.LogChunk) (uint64, error) {
+func (s *Server) appendLog(lc *nodev1.LogChunk) (uint64, error) {
 	runID := lc.GetRunId()
 	if runID == "" {
 		return 0, nil
@@ -572,8 +572,8 @@ func (s *Server) appendLog(lc *agentv1.LogChunk) (uint64, error) {
 }
 
 func (s *Server) requestLogReplay(conn *nodes.Conn, runID, deploymentID string, rank int32, stream string, from uint64) {
-	conn.Send(&agentv1.ServerMessage{Body: &agentv1.ServerMessage_LogRequest{
-		LogRequest: &agentv1.LogRequest{
+	conn.Send(&nodev1.ServerMessage{Body: &nodev1.ServerMessage_LogRequest{
+		LogRequest: &nodev1.LogRequest{
 			RunId: runID, DeploymentId: deploymentID, Rank: rank, Stream: stream, FromOffset: from,
 		},
 	}})
@@ -607,7 +607,7 @@ func (s *Server) replayDeploymentLogs(ctx context.Context, conn *nodes.Conn) {
 // artifact identity (they do not know DB ids), so the row is upserted under
 // the resolved artifact id; the deploy service is notified with the
 // identity (its transfer-gate keys are identity-based).
-func (s *Server) applyPlacementReport(ctx context.Context, nodeID string, pr *agentv1.PlacementReport) {
+func (s *Server) applyPlacementReport(ctx context.Context, nodeID string, pr *nodev1.PlacementReport) {
 	identity := pr.GetArtifactId()
 	parsed, err := artifactidentity.Parse(identity)
 	if err != nil {
@@ -673,7 +673,7 @@ func optionalSQLString(value string) sql.NullString {
 	return sql.NullString{String: value, Valid: value != ""}
 }
 
-func (s *Server) applyTransferProgress(ctx context.Context, nodeID string, tp *agentv1.TransferProgress) {
+func (s *Server) applyTransferProgress(ctx context.Context, nodeID string, tp *nodev1.TransferProgress) {
 	if s.env.Downloads.OnTransferProgress(ctx, nodeID, tp) {
 		return
 	}
@@ -729,8 +729,8 @@ func (s *Server) rotateCertificate(ctx context.Context, nodeID string, conn *nod
 	}); err != nil {
 		return
 	}
-	conn.Send(&agentv1.ServerMessage{Body: &agentv1.ServerMessage_Certificate{
-		Certificate: &agentv1.Certificate{
+	conn.Send(&nodev1.ServerMessage{Body: &nodev1.ServerMessage_Certificate{
+		Certificate: &nodev1.Certificate{
 			NodeCertificatePem: string(certPEM),
 			CaCertificatePem:   string(s.ca.PEMCert()),
 			ExpiresAt:          timestamppb.New(expires),

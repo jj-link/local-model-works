@@ -16,7 +16,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/recipe"
 	"github.com/jj-link/local-model-works/internal/recipe/repositorycompiler"
 	"github.com/jj-link/local-model-works/internal/runtime"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 // dsgb10Sparks lists the fleet in placement order: spark4 is the head (rank 0).
@@ -158,7 +158,7 @@ func TestDSGB10FourSparkPlanAndHealth(t *testing.T) {
 	specs := map[string]runtime.ContainerSpec{}
 	for _, sent := range h.nodes.workloadCommands() {
 		command := sent.msg.GetWorkloadCommand()
-		if command.GetOp() != agentv1.WorkloadOp_WORKLOAD_OP_CREATE {
+		if command.GetOp() != nodev1.WorkloadOp_WORKLOAD_OP_CREATE {
 			continue
 		}
 		var spec runtime.ContainerSpec
@@ -166,7 +166,7 @@ func TestDSGB10FourSparkPlanAndHealth(t *testing.T) {
 			t.Fatal(err)
 		}
 		specs[sent.nodeID] = spec
-		h.svc.OnCommandResult(ctx, &agentv1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
+		h.svc.OnCommandResult(ctx, &nodev1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
 	}
 	head := specs["spark4"].Upstream
 	if head == nil || head.ObserveOnly || len(head.Status) == 0 || len(head.Containers) != 0 || len(head.Configuration) != 4 || head.TelemetryFormat != "dsgb10" {
@@ -178,9 +178,9 @@ func TestDSGB10FourSparkPlanAndHealth(t *testing.T) {
 			t.Fatalf("%s spec must be a placement holder: %+v", spark.node, holder)
 		}
 	}
-	startHead := func() *agentv1.WorkloadCommand {
+	startHead := func() *nodev1.WorkloadCommand {
 		for _, sent := range h.nodes.workloadCommands() {
-			if sent.nodeID == "spark4" && sent.msg.GetWorkloadCommand().GetOp() == agentv1.WorkloadOp_WORKLOAD_OP_START {
+			if sent.nodeID == "spark4" && sent.msg.GetWorkloadCommand().GetOp() == nodev1.WorkloadOp_WORKLOAD_OP_START {
 				return sent.msg.GetWorkloadCommand()
 			}
 		}
@@ -188,22 +188,22 @@ func TestDSGB10FourSparkPlanAndHealth(t *testing.T) {
 	}
 	for _, sent := range h.nodes.workloadCommands() {
 		command := sent.msg.GetWorkloadCommand()
-		if command.GetOp() == agentv1.WorkloadOp_WORKLOAD_OP_START && sent.nodeID != "spark4" {
-			h.svc.OnCommandResult(ctx, &agentv1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
+		if command.GetOp() == nodev1.WorkloadOp_WORKLOAD_OP_START && sent.nodeID != "spark4" {
+			h.svc.OnCommandResult(ctx, &nodev1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
 		}
 	}
 	if startHead() != nil {
 		t.Fatal("head started before the placement holders were armed")
 	}
 	for rank, spark := range dsgb10Sparks[1:] {
-		h.svc.OnStateUpdate(ctx, spark.node, &agentv1.StateUpdate{DeploymentId: deployment.ID, RunId: deployment.RunID, Rank: int32(rank + 1), State: "running"})
+		h.svc.OnStateUpdate(ctx, spark.node, &nodev1.StateUpdate{DeploymentId: deployment.ID, RunId: deployment.RunID, Rank: int32(rank + 1), State: "running"})
 	}
 	command := startHead()
 	if command == nil {
 		t.Fatal("armed placement holders did not wake the head")
 	}
-	h.svc.OnCommandResult(ctx, &agentv1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
-	h.svc.OnStateUpdate(ctx, "spark4", &agentv1.StateUpdate{DeploymentId: deployment.ID, RunId: deployment.RunID, Rank: 0, State: "running"})
+	h.svc.OnCommandResult(ctx, &nodev1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
+	h.svc.OnStateUpdate(ctx, "spark4", &nodev1.StateUpdate{DeploymentId: deployment.ID, RunId: deployment.RunID, Rank: 0, State: "running"})
 	row := deploymentRow(t, h, deployment.ID)
 	if row.ObservedState != "healthy" || row.Endpoint.String != "100.64.0.4:8888" {
 		t.Fatalf("status-observed head with placement holders: observed %s at %s", row.ObservedState, row.Endpoint.String)

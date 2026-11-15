@@ -13,7 +13,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/recipe"
 	"github.com/jj-link/local-model-works/internal/runtime"
 	"github.com/jj-link/local-model-works/internal/sourceconfig"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 func hostCacheManifest(t *testing.T) *recipe.Manifest {
@@ -164,7 +164,7 @@ func TestHostCacheRestartRetainsPreviouslyOmittedOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	for rank, node := range []string{"head", "worker"} {
-		h.svc.OnStateUpdate(ctx, node, &agentv1.StateUpdate{DeploymentId: deployment.ID, RunId: deployment.RunID, Rank: int32(rank), State: "missing"})
+		h.svc.OnStateUpdate(ctx, node, &nodev1.StateUpdate{DeploymentId: deployment.ID, RunId: deployment.RunID, Rank: int32(rank), State: "missing"})
 	}
 	// Model the durable contract saved before host-cache inference existed:
 	// the optional override was absent and the original source owned its path.

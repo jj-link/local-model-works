@@ -7,17 +7,17 @@ import (
 	"path/filepath"
 	"strings"
 
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 // publishHFTransfer adds immutable files to an existing model cache without
 // replacing any blob or snapshot that may be mounted. Completion is last.
-func publishHFTransfer(ctx context.Context, staging, final string, entries []*agentv1.FileEntry) error {
+func publishHFTransfer(ctx context.Context, staging, final string, entries []*nodev1.FileEntry) error {
 	if err := safeDestination(final); err != nil {
 		return err
 	}
-	var completion *agentv1.FileEntry
-	publish := func(entry *agentv1.FileEntry) error {
+	var completion *nodev1.FileEntry
+	publish := func(entry *nodev1.FileEntry) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

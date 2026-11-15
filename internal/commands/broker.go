@@ -9,7 +9,7 @@ import (
 	"container/list"
 	"sync"
 
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 // replaySize bounds the window of already-delivered results that late
@@ -21,16 +21,16 @@ const replaySize = 1024
 // given waiter at most once.
 type Broker struct {
 	mu      sync.Mutex
-	waiters map[string][]chan *agentv1.CommandResult
-	replay  map[string]*agentv1.CommandResult
+	waiters map[string][]chan *nodev1.CommandResult
+	replay  map[string]*nodev1.CommandResult
 	order   *list.List
 }
 
 // New builds an empty broker.
 func New() *Broker {
 	return &Broker{
-		waiters: map[string][]chan *agentv1.CommandResult{},
-		replay:  map[string]*agentv1.CommandResult{},
+		waiters: map[string][]chan *nodev1.CommandResult{},
+		replay:  map[string]*nodev1.CommandResult{},
 		order:   list.New(),
 	}
 }
@@ -42,8 +42,8 @@ func New() *Broker {
 // in the replay window), it is received immediately and release is a no-op.
 // The channel is never closed; callers bound it with a timeout, then
 // release.
-func (b *Broker) Wait(commandID string) (<-chan *agentv1.CommandResult, func()) {
-	ch := make(chan *agentv1.CommandResult, 1)
+func (b *Broker) Wait(commandID string) (<-chan *nodev1.CommandResult, func()) {
+	ch := make(chan *nodev1.CommandResult, 1)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if cr, ok := b.replay[commandID]; ok {
@@ -59,7 +59,7 @@ func (b *Broker) Wait(commandID string) (<-chan *agentv1.CommandResult, func()) 
 }
 
 // removeWaiter drops ch from commandID's waiter list (caller holds mu).
-func (b *Broker) removeWaiter(commandID string, ch chan *agentv1.CommandResult) {
+func (b *Broker) removeWaiter(commandID string, ch chan *nodev1.CommandResult) {
 	list := b.waiters[commandID]
 	out := list[:0]
 	for _, c := range list {
@@ -77,7 +77,7 @@ func (b *Broker) removeWaiter(commandID string, ch chan *agentv1.CommandResult) 
 // Deliver routes one result to all registered waiters for its command ID.
 // Results are retained in the replay window for late waiters; unknown
 // command IDs (already consumed or foreign) cost only the window slot.
-func (b *Broker) Deliver(cr *agentv1.CommandResult) {
+func (b *Broker) Deliver(cr *nodev1.CommandResult) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.replay[cr.CommandId] = cr

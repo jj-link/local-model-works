@@ -11,7 +11,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/db"
 	"github.com/jj-link/local-model-works/internal/jobs"
 	"github.com/jj-link/local-model-works/internal/runs"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 func (s *Service) Lock(ctx context.Context, node, destination, identity, platform string, kind OwnerKind, owner, run, item string) error {
@@ -259,7 +259,7 @@ func (s *Service) acquireItem(ctx context.Context, row db.DownloadItem, creds []
 	if v.Resource.Action == ActionPeerCopy {
 		out, err = s.copyPeer(ctx, row, v.Resource, creds)
 	} else {
-		out, err = s.command(ctx, row.NodeID, command, row.ID, v.Resource.ResourceSpec, agentv1.DownloadOp_DOWNLOAD_OP_FETCH, "", creds)
+		out, err = s.command(ctx, row.NodeID, command, row.ID, v.Resource.ResourceSpec, nodev1.DownloadOp_DOWNLOAD_OP_FETCH, "", creds)
 	}
 	current, e := s.q.GetDownloadItem(ctx, row.ID)
 	if e != nil {
@@ -366,7 +366,7 @@ func (s *Service) cancelItem(ctx context.Context, row db.DownloadItem) {
 	} else if row.TransferID.Valid {
 		err = s.cancelPeer(ctx, row, v.Resource)
 	} else {
-		_, err = s.command(ctx, row.NodeID, newID(), row.ID, v.Resource.ResourceSpec, agentv1.DownloadOp_DOWNLOAD_OP_CANCEL, row.CommandID.String, nil)
+		_, err = s.command(ctx, row.NodeID, newID(), row.ID, v.Resource.ResourceSpec, nodev1.DownloadOp_DOWNLOAD_OP_CANCEL, row.CommandID.String, nil)
 	}
 	if err != nil {
 		return
@@ -447,7 +447,7 @@ func (s *Service) OnReconnect(ctx context.Context, node string) {
 		go s.cancelItem(context.WithoutCancel(ctx), row)
 	}
 }
-func (s *Service) OnProgress(ctx context.Context, node string, p *agentv1.DownloadProgress) {
+func (s *Service) OnProgress(ctx context.Context, node string, p *nodev1.DownloadProgress) {
 	row, err := s.q.GetDownloadItemByCommand(ctx, db.GetDownloadItemByCommandParams{CommandID: ns(p.CommandId), NodeID: node})
 	if err != nil || row.ID != p.ItemId {
 		return

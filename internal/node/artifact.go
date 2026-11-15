@@ -20,7 +20,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/downloads"
 	"github.com/jj-link/local-model-works/internal/hf"
 	"github.com/jj-link/local-model-works/internal/recipe"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 // hfBaseURL is the Hugging Face API/download origin. Overridden in tests.
@@ -99,17 +99,17 @@ func writeHFCompletionManifest(modelRoot, revision, identity string, files []hfS
 	return os.Rename(partial, path)
 }
 
-func hfSnapshotDiagnostics(ctx context.Context, identity, modelRoot, snapshot string) []*agentv1.Diagnostic {
-	var out []*agentv1.Diagnostic
+func hfSnapshotDiagnostics(ctx context.Context, identity, modelRoot, snapshot string) []*nodev1.Diagnostic {
+	var out []*nodev1.Diagnostic
 	for _, diagnostic := range hf.ValidateSnapshot(snapshot, modelRoot) {
-		out = append(out, &agentv1.Diagnostic{
+		out = append(out, &nodev1.Diagnostic{
 			Code: diagnostic.Code, Severity: diagnostic.Severity,
 			Message: diagnostic.Message, Resource: diagnostic.Path,
 		})
 	}
 	_, revision, ok := strings.Cut(identity, "@")
 	if !ok {
-		return append(out, &agentv1.Diagnostic{
+		return append(out, &nodev1.Diagnostic{
 			Code: "artifact.snapshot_manifest_invalid", Severity: "error",
 			Message: "snapshot identity has no immutable revision", Resource: snapshot,
 		})
@@ -117,7 +117,7 @@ func hfSnapshotDiagnostics(ctx context.Context, identity, modelRoot, snapshot st
 	path := hfSnapshotManifestPath(modelRoot, revision)
 	file, err := os.Open(path)
 	if err != nil {
-		return append(out, &agentv1.Diagnostic{
+		return append(out, &nodev1.Diagnostic{
 			Code: "artifact.snapshot_manifest_missing", Severity: "error",
 			Message: "snapshot has not completed a managed fetch", Resource: path,
 		})
@@ -126,19 +126,19 @@ func hfSnapshotDiagnostics(ctx context.Context, identity, modelRoot, snapshot st
 	var manifest hfSnapshotManifest
 	if err := json.NewDecoder(io.LimitReader(file, 16<<20)).Decode(&manifest); err != nil ||
 		manifest.Version != 2 || manifest.Identity != identity || len(manifest.Files) == 0 {
-		return append(out, &agentv1.Diagnostic{
+		return append(out, &nodev1.Diagnostic{
 			Code: "artifact.snapshot_manifest_invalid", Severity: "error",
 			Message: "snapshot completion manifest is invalid", Resource: path,
 		})
 	}
 	for _, expected := range manifest.Files {
 		if ctx.Err() != nil {
-			return append(out, &agentv1.Diagnostic{Code: "artifact.verification_interrupted", Severity: "error", Message: "Snapshot verification was interrupted", Resource: snapshot})
+			return append(out, &nodev1.Diagnostic{Code: "artifact.verification_interrupted", Severity: "error", Message: "Snapshot verification was interrupted", Resource: snapshot})
 		}
 		rel, err := safeRelativePath(expected.Path)
 		if err != nil || !validHFFileDigest(expected.Digest) || expected.Size < 0 ||
 			!existingSnapshotFile(ctx, filepath.Join(snapshot, rel), expected.Size, expected.Digest) {
-			out = append(out, &agentv1.Diagnostic{
+			out = append(out, &nodev1.Diagnostic{
 				Code: "artifact.snapshot_file_invalid", Severity: "error",
 				Message:  "snapshot file is missing or does not match the completed fetch",
 				Resource: expected.Path,
@@ -150,21 +150,21 @@ func hfSnapshotDiagnostics(ctx context.Context, identity, modelRoot, snapshot st
 
 type artifactProgressReporter func(artifactDownloadProgress)
 
-func (a *Node) handleArtifact(ctx context.Context, command *agentv1.ArtifactCommand) {
-	next := &agentv1.DownloadCommand{CommandId: command.GetCommandId(), ItemId: "legacy-artifact:" + command.GetCommandId()}
+func (a *Node) handleArtifact(ctx context.Context, command *nodev1.ArtifactCommand) {
+	next := &nodev1.DownloadCommand{CommandId: command.GetCommandId(), ItemId: "legacy-artifact:" + command.GetCommandId()}
 	switch command.GetOp() {
-	case agentv1.ArtifactOp_ARTIFACT_OP_UPDATE_RECIPE:
+	case nodev1.ArtifactOp_ARTIFACT_OP_UPDATE_RECIPE:
 		a.handleRecipeUpdate(ctx, command)
 		return
-	case agentv1.ArtifactOp_ARTIFACT_OP_CANCEL:
-		next.Op = agentv1.DownloadOp_DOWNLOAD_OP_CANCEL
+	case nodev1.ArtifactOp_ARTIFACT_OP_CANCEL:
+		next.Op = nodev1.DownloadOp_DOWNLOAD_OP_CANCEL
 		next.TargetCommandId = command.GetTargetCommandId()
 		a.handleDownload(ctx, next)
 		return
-	case agentv1.ArtifactOp_ARTIFACT_OP_FETCH:
-		next.Op = agentv1.DownloadOp_DOWNLOAD_OP_FETCH
-	case agentv1.ArtifactOp_ARTIFACT_OP_VALIDATE:
-		next.Op = agentv1.DownloadOp_DOWNLOAD_OP_INSPECT
+	case nodev1.ArtifactOp_ARTIFACT_OP_FETCH:
+		next.Op = nodev1.DownloadOp_DOWNLOAD_OP_FETCH
+	case nodev1.ArtifactOp_ARTIFACT_OP_VALIDATE:
+		next.Op = nodev1.DownloadOp_DOWNLOAD_OP_INSPECT
 	default:
 		a.result(command.GetCommandId(), false, 0, "artifact.unsupported_operation", "", "")
 		return
@@ -214,9 +214,9 @@ func (a *Node) legacyResource(identity, cacheRoot string) (downloads.ResourceSpe
 	return spec, fmt.Errorf("download.source_unavailable")
 }
 
-func (a *Node) sendArtifactProgress(command *agentv1.ArtifactCommand, progress artifactDownloadProgress) {
-	a.send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_ArtifactProgress{
-		ArtifactProgress: &agentv1.ArtifactProgress{
+func (a *Node) sendArtifactProgress(command *nodev1.ArtifactCommand, progress artifactDownloadProgress) {
+	a.send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_ArtifactProgress{
+		ArtifactProgress: &nodev1.ArtifactProgress{
 			CommandId: command.GetCommandId(), ArtifactIdentity: command.GetArtifactIdentity(),
 			Phase: progress.Phase, CurrentFile: progress.CurrentFile,
 			BytesDone: progress.BytesDone, BytesTotal: progress.BytesTotal,

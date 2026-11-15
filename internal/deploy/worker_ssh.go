@@ -16,7 +16,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/inventory"
 	"github.com/jj-link/local-model-works/internal/recipe"
 	"github.com/jj-link/local-model-works/internal/workerssh"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 // SetCommands attaches the shared agent acknowledgement broker before serving plans.
@@ -146,7 +146,7 @@ func (s *Service) requestWorkerSSH(ctx context.Context, headID, workerID string,
 	defer cancel()
 	responses, release := s.commands.Wait(commandID)
 	defer release()
-	if !s.nodes.Send(headID, &agentv1.ServerMessage{Body: &agentv1.ServerMessage_WorkerSshCommand{WorkerSshCommand: &agentv1.WorkerSSHCommand{
+	if !s.nodes.Send(headID, &nodev1.ServerMessage{Body: &nodev1.ServerMessage_WorkerSshCommand{WorkerSshCommand: &nodev1.WorkerSSHCommand{
 		CommandId: commandID, Addresses: request.Addresses, Username: request.Username, Target: request.Target, ResolveOnly: request.ResolveOnly,
 	}}}) {
 		return result, fmt.Errorf("head node %q disconnected before worker SSH preflight", headID)

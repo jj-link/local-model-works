@@ -11,7 +11,7 @@ import (
 
 	"github.com/jj-link/local-model-works/internal/config"
 	"github.com/jj-link/local-model-works/internal/runtime"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 type ownershipRuntime struct {
@@ -88,8 +88,8 @@ func (r *ownershipRuntime) CaptureLogSnapshot(context.Context, string, func(stri
 	return r.logsErr
 }
 
-func testWorkloadCommand(op agentv1.WorkloadOp, spec []byte) *agentv1.WorkloadCommand {
-	return &agentv1.WorkloadCommand{
+func testWorkloadCommand(op nodev1.WorkloadOp, spec []byte) *nodev1.WorkloadCommand {
+	return &nodev1.WorkloadCommand{
 		CommandId:     "command",
 		DeploymentId:  "deployment-1234",
 		RunId:         "run-1234",
@@ -99,7 +99,7 @@ func testWorkloadCommand(op agentv1.WorkloadOp, spec []byte) *agentv1.WorkloadCo
 	}
 }
 
-func commandResult(t *testing.T, a *Node) *agentv1.CommandResult {
+func commandResult(t *testing.T, a *Node) *nodev1.CommandResult {
 	t.Helper()
 	select {
 	case message := <-a.sendQ:
@@ -127,7 +127,7 @@ func TestHostPreparationUsesManagedBoundedSpec(t *testing.T) {
 	}
 	fake := &ownershipRuntime{}
 	a := New(config.Node{StateRoot: t.TempDir()}, "test", "test", fake, nil)
-	a.handleWorkload(context.Background(), testWorkloadCommand(agentv1.WorkloadOp_WORKLOAD_OP_HOST_PREPARE, encoded))
+	a.handleWorkload(context.Background(), testWorkloadCommand(nodev1.WorkloadOp_WORKLOAD_OP_HOST_PREPARE, encoded))
 	result := commandResult(t, a)
 	if !result.GetOk() || len(fake.calls) != 1 || fake.calls[0] != "host-prepare" {
 		t.Fatalf("result=%+v calls=%v", result, fake.calls)
@@ -159,20 +159,20 @@ func TestHostPreparationHelperIsExcludedFromWorkloadState(t *testing.T) {
 }
 
 func TestUnmanagedSameNameRejectedAcrossLifecycle(t *testing.T) {
-	ops := []agentv1.WorkloadOp{
-		agentv1.WorkloadOp_WORKLOAD_OP_CREATE,
-		agentv1.WorkloadOp_WORKLOAD_OP_START,
-		agentv1.WorkloadOp_WORKLOAD_OP_STOP,
-		agentv1.WorkloadOp_WORKLOAD_OP_REMOVE,
-		agentv1.WorkloadOp_WORKLOAD_OP_INSPECT,
-		agentv1.WorkloadOp_WORKLOAD_OP_LOGS,
+	ops := []nodev1.WorkloadOp{
+		nodev1.WorkloadOp_WORKLOAD_OP_CREATE,
+		nodev1.WorkloadOp_WORKLOAD_OP_START,
+		nodev1.WorkloadOp_WORKLOAD_OP_STOP,
+		nodev1.WorkloadOp_WORKLOAD_OP_REMOVE,
+		nodev1.WorkloadOp_WORKLOAD_OP_INSPECT,
+		nodev1.WorkloadOp_WORKLOAD_OP_LOGS,
 	}
 	for _, op := range ops {
 		t.Run(op.String(), func(t *testing.T) {
 			fake := &ownershipRuntime{info: &runtime.ContainerInfo{ID: "unmanaged-id", State: "running", Labels: map[string]string{}}}
 			a := New(config.Node{StateRoot: t.TempDir()}, "test", "test", fake, nil)
 			var spec []byte
-			if op == agentv1.WorkloadOp_WORKLOAD_OP_CREATE {
+			if op == nodev1.WorkloadOp_WORKLOAD_OP_CREATE {
 				encoded, err := json.Marshal(runtime.ContainerSpec{
 					Image:  "example@sha256:" + strings.Repeat("a", 64),
 					Labels: runtime.ManagedLabels("deployment-1234", "run-1234", "recipe", "1.0.0", 0, "serving"),
@@ -202,7 +202,7 @@ func TestManagedIdentityMismatchRejected(t *testing.T) {
 		Labels: runtime.ManagedLabels("another-deployment", "run-1234", "recipe", "1.0.0", 0, "serving"),
 	}}
 	a := New(config.Node{StateRoot: t.TempDir()}, "test", "test", fake, nil)
-	a.handleWorkload(context.Background(), testWorkloadCommand(agentv1.WorkloadOp_WORKLOAD_OP_STOP, nil))
+	a.handleWorkload(context.Background(), testWorkloadCommand(nodev1.WorkloadOp_WORKLOAD_OP_STOP, nil))
 	result := commandResult(t, a)
 	if result.GetOk() || !strings.Contains(result.GetError(), "container.identity_mismatch") {
 		t.Fatalf("result = %+v", result)
@@ -236,7 +236,7 @@ func TestDirectLogRequestRejectsTraversalBeforeRuntimeOrFilesystem(t *testing.T)
 		Labels: runtime.ManagedLabels("deployment", "run", "recipe", "1.0.0", 0, "serving"),
 	}}
 	a := New(config.Node{StateRoot: t.TempDir()}, "test", "test", fake, nil)
-	a.handleLogRequest(context.Background(), &agentv1.LogRequest{
+	a.handleLogRequest(context.Background(), &nodev1.LogRequest{
 		DeploymentId: "../escape",
 		RunId:        "run",
 		Rank:         0,
@@ -411,7 +411,7 @@ func TestSuccessfulExitedInspectCarriesCrashMetadata(t *testing.T) {
 	}
 	a := New(config.Node{StateRoot: t.TempDir()}, "test", "test", &ownershipRuntime{info: info}, nil)
 
-	a.handleWorkload(context.Background(), testWorkloadCommand(agentv1.WorkloadOp_WORKLOAD_OP_INSPECT, nil))
+	a.handleWorkload(context.Background(), testWorkloadCommand(nodev1.WorkloadOp_WORKLOAD_OP_INSPECT, nil))
 
 	result := commandResult(t, a)
 	if !result.GetOk() || result.GetContainerId() != info.ID || result.GetContainerState() != "exited" {

@@ -5,7 +5,7 @@ Local Model Works is a self-hosted control plane for a small heterogeneous AI fl
 ## Architecture
 
 - `lmw-server`: Go control plane, SQLite state, authenticated browser/API listener, mTLS agent listener, embedded web console.
-- `lmw-agent`: node daemon for hardware inventory, telemetry, reviewed upstream installation/lifecycle, Docker lifecycle, artifact transfer, and byte-cursor logs.
+- `lmw-node`: node daemon for hardware inventory, telemetry, reviewed upstream installation/lifecycle, Docker lifecycle, artifact transfer, and byte-cursor logs.
 - `lmw`: offline operator CLI for recipe inspection and packaging, account bootstrap, and DGX Dashboard migration.
 - `modules/`: compile-time first-party Fleet, Library, Serving, Benchmarks, Workshop, Runs, and Settings modules.
 
@@ -37,7 +37,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now local-model-works.service
 ```
 
-Edit `/etc/local-model-works/server.env` first. `LMW_PUBLIC_ORIGIN` must be the exact HTTPS browser origin. `LMW_PUBLIC_AGENT_URL` must be the tailnet-reachable HTTPS mTLS endpoint and its hostname must equal `LMW_SERVER_NAME`. Terminate browser TLS in a trusted reverse proxy; do not proxy the agent listener through a component that drops client certificates.
+Edit `/etc/local-model-works/server.env` first. `LMW_PUBLIC_ORIGIN` must be the exact HTTPS browser origin. `LMW_PUBLIC_NODE_URL` must be the tailnet-reachable HTTPS mTLS endpoint and its hostname must equal `LMW_SERVER_NAME`. Terminate browser TLS in a trusted reverse proxy; do not proxy the agent listener through a component that drops client certificates.
 
 ### Controllers hosted in WSL
 
@@ -57,25 +57,25 @@ Apply the policy on a fresh instance start, accounting for other services before
 Create a one-use enrollment token in the console, record the controller CA SHA-256 fingerprint, then run as root on each node:
 
 ```bash
-sudo lmw-agent install \
+sudo lmw-node install \
   --server https://lmw.example.tailnet.ts.net:9443 \
   --ca-sha256 <64-lowercase-hex> \
   --token <64-lowercase-hex> \
-  --run-as lmw-agent \
+  --run-as lmw-node \
   --peer-advertise node.example.tailnet.ts.net:9444 \
   --cache-root /models
 ```
 
-The installer writes a root-owned environment file, the service unit, and policy drop-ins; it does not start or restart `local-model-works-agent.service`. Enrollment tokens are single-use; node certificates are independently rotatable. After provisioning the service account and required access, run `sudo systemctl daemon-reload` and `sudo systemctl enable --now local-model-works-agent.service`.
+The installer writes a root-owned environment file, the service unit, and policy drop-ins; it does not start or restart `local-model-works-node.service`. Enrollment tokens are single-use; node certificates are independently rotatable. After provisioning the service account and required access, run `sudo systemctl daemon-reload` and `sudo systemctl enable --now local-model-works-node.service`.
 
 Upstream host execution is **disabled by default**. To opt in, a Linux administrator must explicitly select both execution and host policy alongside the enrollment options:
 
 ```bash
-sudo lmw-agent install \
+sudo lmw-node install \
   --server https://lmw.example.tailnet.ts.net:9443 \
   --ca-sha256 <64-lowercase-hex> \
   --token <64-lowercase-hex> \
-  --run-as lmw-agent \
+  --run-as lmw-node \
   --peer-advertise node.example.tailnet.ts.net:9444 \
   --cache-root /models \
   --upstream-execution \
@@ -255,7 +255,7 @@ docker run -d --name dsgx10-vision --restart unless-stopped --gpus all --net=hos
 The head's agent account also needs CMake 3.28 or later, g++ 13, `libibverbs-dev` and CUDA 13.0 at `/usr/local/cuda-13.0`, and `cargo` on its `PATH`. Rank 0 inherits the agent's resource limits, so it also needs an unlimited memlock limit. On the head, for example:
 
 ```ini
-# /etc/systemd/system/local-model-works-agent.service.d/40-dsgb10.conf
+# /etc/systemd/system/local-model-works-node.service.d/40-dsgb10.conf
 [Service]
 Environment=PATH=/home/<agent-user>/.cargo/bin:/usr/local/cuda-13.0/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 LimitMEMLOCK=infinity
@@ -281,7 +281,7 @@ TensorFold KV reporting prefers shared-pool occupancy from `/health` when presen
 
 llama.cpp is identified by its native metrics, not JSON error responses from another engine's endpoint. Generation combines completed-token counters with active-slot progress; prefill counts newly processed prompt tokens, excluding cache hits. Context and slot capacity come from `/props` and `/slots`; queue depth, prefix reuse and draft acceptance use `/metrics`. A disabled `/metrics` endpoint does not prevent collection from `/props` and `/slots`. Prefix reuse and draft acceptance are cumulative ratios. Initial, reset, stale or inconsistent samples leave rates unavailable. Builds without KV occupancy or latency distributions cannot report those metrics; KV displays **not reported**, rather than a fabricated utilization value.
 
-Agent/controller reconnects reattach workload log readers without restarting model containers. Source cursors and committed stdout/stderr lengths are checkpointed durably; readers resume captured files and Docker streams instead of replaying all retained history. Retained replaced sources drain before retirement, and terminal EOF waits for the source producer's final output. The controller ignores overlapping delivery and requests missing byte ranges instead of appending gaps. Startup cache validation runs alongside the control session so large model caches do not block live logs, heartbeats, or controller commands; snapshot verification requirements are unchanged. These fixes require an updated `lmw-agent` on each affected node, not just an updated controller.
+Agent/controller reconnects reattach workload log readers without restarting model containers. Source cursors and committed stdout/stderr lengths are checkpointed durably; readers resume captured files and Docker streams instead of replaying all retained history. Retained replaced sources drain before retirement, and terminal EOF waits for the source producer's final output. The controller ignores overlapping delivery and requests missing byte ranges instead of appending gaps. Startup cache validation runs alongside the control session so large model caches do not block live logs, heartbeats, or controller commands; snapshot verification requirements are unchanged. These fixes require an updated `lmw-node` on each affected node, not just an updated controller.
 
 Legacy logs without source checkpoints retain their existing bytes and may receive one retained-history replay during upgrade; subsequent restarts resume the checkpoints. Bytes removed at the source before capture cannot be recovered. If legacy controller copies already differ from agent spools, stop the controller and affected agents, archive the controller originals, and restore each rank's stdout/stderr files from its corresponding agent spool before resuming offset-aware ingestion.
 

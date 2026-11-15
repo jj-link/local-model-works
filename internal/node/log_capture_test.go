@@ -11,7 +11,7 @@ import (
 
 	"github.com/jj-link/local-model-works/internal/config"
 	"github.com/jj-link/local-model-works/internal/runtime"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 type retainedCaptureRuntime struct {
@@ -148,11 +148,11 @@ func TestCaptureRollsBackUncommittedAppendBeforeResume(t *testing.T) {
 
 func TestLogReplayBackpressureIsCancellableWithoutDroppingBytes(t *testing.T) {
 	a := New(config.Node{}, "test", "test", nil, nil)
-	a.sendQ = make(chan *agentv1.AgentMessage, 1)
-	a.sendQ <- &agentv1.AgentMessage{}
+	a.sendQ = make(chan *nodev1.NodeMessage, 1)
+	a.sendQ <- &nodev1.NodeMessage{}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- a.sendLog(ctx, &agentv1.LogChunk{Data: []byte("fresh")}) }()
+	go func() { done <- a.sendLog(ctx, &nodev1.LogChunk{Data: []byte("fresh")}) }()
 	select {
 	case err := <-done:
 		t.Fatalf("full queue silently discarded a log: %v", err)
@@ -170,8 +170,8 @@ func TestLogReplayBackpressureIsCancellableWithoutDroppingBytes(t *testing.T) {
 	if got := <-a.sendQ; string(got.GetLogChunk().Data) != "fresh" {
 		t.Fatalf("queued log = %+v", got)
 	}
-	a.sendQ <- &agentv1.AgentMessage{}
-	go func() { done <- a.sendLog(ctx, &agentv1.LogChunk{}) }()
+	a.sendQ <- &nodev1.NodeMessage{}
+	go func() { done <- a.sendLog(ctx, &nodev1.LogChunk{}) }()
 	cancel()
 	select {
 	case err := <-done:
@@ -248,7 +248,7 @@ func TestLogRequestReplaysOnlyCommittedBytesAndPersistentEOF(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.handleLogRequest(t.Context(), &agentv1.LogRequest{
+	a.handleLogRequest(t.Context(), &nodev1.LogRequest{
 		RunId: key.runID, DeploymentId: key.deploymentID, Stream: "stdout",
 	})
 	awaitLogChunk(t, a, "stdout", "committed", 0)
@@ -303,8 +303,8 @@ func TestCapturePersistsSuccessfulEOFDuringSessionCancellation(t *testing.T) {
 		Labels: runtime.ManagedLabels(key.deploymentID, key.runID, "recipe", "1", 0, "serving"),
 	}}
 	// Model a new transport; anything queued on the cancelled one is lost.
-	a.sendQ = make(chan *agentv1.AgentMessage, 4)
-	a.handleLogRequest(t.Context(), &agentv1.LogRequest{
+	a.sendQ = make(chan *nodev1.NodeMessage, 4)
+	a.handleLogRequest(t.Context(), &nodev1.LogRequest{
 		RunId: key.runID, DeploymentId: key.deploymentID, Stream: "stdout",
 	})
 	awaitLogChunk(t, a, "stdout", "last bytes", 0)

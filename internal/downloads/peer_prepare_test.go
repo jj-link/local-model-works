@@ -10,7 +10,7 @@ import (
 
 	"github.com/jj-link/local-model-works/internal/ca"
 	"github.com/jj-link/local-model-works/internal/db"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 func TestSharedPeerPreparationBindsCanonicalDestinationTreeAndOperation(t *testing.T) {
@@ -43,7 +43,7 @@ func TestSharedPeerPreparationBindsCanonicalDestinationTreeAndOperation(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if prepared.Command.Op != agentv1.TransferOp_TRANSFER_OP_START || prepared.Command.DestPath != destination {
+	if prepared.Command.Op != nodev1.TransferOp_TRANSFER_OP_START || prepared.Command.DestPath != destination {
 		t.Fatalf("new peer preparation did not use explicit canonical START: %+v", prepared.Command)
 	}
 	raw, err := base64.StdEncoding.DecodeString(prepared.Command.Credential)
@@ -75,7 +75,7 @@ func TestSharedPeerPreparationBindsCanonicalDestinationTreeAndOperation(t *testi
 		}
 	}
 	for _, command := range nodes.commands {
-		if command.Op != agentv1.DownloadOp_DOWNLOAD_OP_INSPECT {
+		if command.Op != nodev1.DownloadOp_DOWNLOAD_OP_INSPECT {
 			t.Fatal("preparing a peer credential acquired files before ownership was persisted")
 		}
 	}

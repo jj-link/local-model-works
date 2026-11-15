@@ -13,7 +13,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/config"
 	"github.com/jj-link/local-model-works/internal/downloads"
 	"github.com/jj-link/local-model-works/internal/runtime"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 type downloadTestRuntime struct {
@@ -64,7 +64,7 @@ func (r *downloadTestRuntime) InspectImage(ctx context.Context, reference, platf
 	copy := *r.image
 	return &copy, nil
 }
-func imageDownloadCommand(t *testing.T, id string) *agentv1.DownloadCommand {
+func imageDownloadCommand(t *testing.T, id string) *nodev1.DownloadCommand {
 	t.Helper()
 	digest := "sha256:" + strings.Repeat("a", 64)
 	spec := downloads.ResourceSpec{Kind: downloads.ResourceImage, Identity: "registry.example/team/image@" + digest, Source: downloads.SourceSpec{Type: downloads.SourceOCI, Reference: "registry.example/team/image", Digest: digest}, Destination: "/var/lib/docker", Platform: "linux/amd64", IndexDigest: digest, ManifestDigest: digest}
@@ -72,9 +72,9 @@ func imageDownloadCommand(t *testing.T, id string) *agentv1.DownloadCommand {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &agentv1.DownloadCommand{CommandId: id, ItemId: "item-" + id, Op: agentv1.DownloadOp_DOWNLOAD_OP_FETCH, ResourceJson: raw}
+	return &nodev1.DownloadCommand{CommandId: id, ItemId: "item-" + id, Op: nodev1.DownloadOp_DOWNLOAD_OP_FETCH, ResourceJson: raw}
 }
-func awaitDownloadResult(t *testing.T, a *Node, id string) *agentv1.CommandResult {
+func awaitDownloadResult(t *testing.T, a *Node, id string) *nodev1.CommandResult {
 	t.Helper()
 	timer := time.NewTimer(3 * time.Second)
 	defer timer.Stop()
@@ -141,7 +141,7 @@ func TestDownloadImageRecognizesPinnedIndexAndRejectsWrongPlatformManifest(t *te
 			}
 			a := New(config.Node{StateRoot: t.TempDir()}, "test", "test", rt, nil)
 			command := imageDownloadCommand(t, "inspect")
-			command.Op = agentv1.DownloadOp_DOWNLOAD_OP_INSPECT
+			command.Op = nodev1.DownloadOp_DOWNLOAD_OP_INSPECT
 			var spec downloads.ResourceSpec
 			if err := json.Unmarshal(command.ResourceJson, &spec); err != nil {
 				t.Fatal(err)
@@ -181,7 +181,7 @@ func TestDownloadCancelWaitsForWriterQuiescence(t *testing.T) {
 		t.Fatal("pull did not start")
 	}
 	go a.handleDownload(t.Context(), command)
-	go a.handleDownload(t.Context(), &agentv1.DownloadCommand{CommandId: "cancel", ItemId: command.ItemId, Op: agentv1.DownloadOp_DOWNLOAD_OP_CANCEL, TargetCommandId: command.CommandId})
+	go a.handleDownload(t.Context(), &nodev1.DownloadCommand{CommandId: "cancel", ItemId: command.ItemId, Op: nodev1.DownloadOp_DOWNLOAD_OP_CANCEL, TargetCommandId: command.CommandId})
 	select {
 	case <-rt.cancelled:
 	case <-time.After(3 * time.Second):
@@ -232,7 +232,7 @@ func TestDownloadRestartDoesNotReplayAnInterruptedCommand(t *testing.T) {
 	if rt.pulls != 0 {
 		t.Fatal("restart performed a network acquisition")
 	}
-	restarted.handleDownload(t.Context(), &agentv1.DownloadCommand{CommandId: "cancel", ItemId: command.ItemId, Op: agentv1.DownloadOp_DOWNLOAD_OP_CANCEL, TargetCommandId: command.CommandId})
+	restarted.handleDownload(t.Context(), &nodev1.DownloadCommand{CommandId: "cancel", ItemId: command.ItemId, Op: nodev1.DownloadOp_DOWNLOAD_OP_CANCEL, TargetCommandId: command.CommandId})
 	if result := awaitDownloadResult(t, restarted, "cancel"); !result.GetOk() {
 		t.Fatal("stopped process did not establish quiescence")
 	}

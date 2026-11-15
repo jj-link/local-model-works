@@ -17,22 +17,22 @@ import (
 	"github.com/jj-link/local-model-works/internal/downloads"
 	"github.com/jj-link/local-model-works/internal/recipe"
 	"github.com/jj-link/local-model-works/internal/runtime"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 func (a *Node) downloadResult(id string, output []byte, err error) {
-	result := &agentv1.CommandResult{CommandId: id, Ok: err == nil, OutputJson: output}
+	result := &nodev1.CommandResult{CommandId: id, Ok: err == nil, OutputJson: output}
 	if err != nil {
 		result.Error = err.Error()
 	}
-	a.send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_CommandResult{CommandResult: result}})
+	a.send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_CommandResult{CommandResult: result}})
 }
-func (a *Node) handleDownload(ctx context.Context, command *agentv1.DownloadCommand) {
+func (a *Node) handleDownload(ctx context.Context, command *nodev1.DownloadCommand) {
 	if command == nil || command.GetCommandId() == "" || command.GetItemId() == "" {
 		a.downloadResult(command.GetCommandId(), nil, fmt.Errorf("download.command_invalid"))
 		return
 	}
-	if command.GetOp() == agentv1.DownloadOp_DOWNLOAD_OP_CANCEL {
+	if command.GetOp() == nodev1.DownloadOp_DOWNLOAD_OP_CANCEL {
 		at, err := a.cancelAcquisition(ctx, command.GetTargetCommandId())
 		if err != nil {
 			a.downloadResult(command.GetCommandId(), nil, err)
@@ -41,12 +41,12 @@ func (a *Node) handleDownload(ctx context.Context, command *agentv1.DownloadComm
 		a.downloadResult(command.GetCommandId(), at.Output, nil)
 		return
 	}
-	if command.GetOp() != agentv1.DownloadOp_DOWNLOAD_OP_INSPECT && command.GetOp() != agentv1.DownloadOp_DOWNLOAD_OP_FETCH {
+	if command.GetOp() != nodev1.DownloadOp_DOWNLOAD_OP_INSPECT && command.GetOp() != nodev1.DownloadOp_DOWNLOAD_OP_FETCH {
 		a.downloadResult(command.GetCommandId(), nil, fmt.Errorf("download.operation_invalid"))
 		return
 	}
 	decode := downloads.DecodeResourceSpec
-	if command.GetOp() == agentv1.DownloadOp_DOWNLOAD_OP_INSPECT {
+	if command.GetOp() == nodev1.DownloadOp_DOWNLOAD_OP_INSPECT {
 		decode = downloads.DecodeInspectionSpec
 	}
 	spec, err := decode(command.GetResourceJson())
@@ -84,7 +84,7 @@ func (a *Node) handleDownload(ctx context.Context, command *agentv1.DownloadComm
 		a.downloadResult(command.GetCommandId(), at.Output, replayErr)
 		return
 	}
-	if command.GetOp() == agentv1.DownloadOp_DOWNLOAD_OP_INSPECT {
+	if command.GetOp() == nodev1.DownloadOp_DOWNLOAD_OP_INSPECT {
 		timeout := 2 * time.Minute
 		if spec.Kind == downloads.ResourceArtifact && spec.SizeBytes != nil && *spec.SizeBytes > 0 {
 			seconds := min(*spec.SizeBytes/(256<<20), int64((30*time.Minute-timeout)/time.Second))
@@ -101,7 +101,7 @@ func (a *Node) handleDownload(ctx context.Context, command *agentv1.DownloadComm
 			return
 		}
 		if strings.HasPrefix(command.GetItemId(), "legacy-artifact:") {
-			a.sendArtifactProgress(&agentv1.ArtifactCommand{CommandId: command.GetCommandId(), ArtifactIdentity: spec.Identity}, p)
+			a.sendArtifactProgress(&nodev1.ArtifactCommand{CommandId: command.GetCommandId(), ArtifactIdentity: spec.Identity}, p)
 		}
 		var bytesTotal *uint64
 		var filesTotal *uint32
@@ -111,14 +111,14 @@ func (a *Node) handleDownload(ctx context.Context, command *agentv1.DownloadComm
 		if p.FilesTotal > 0 {
 			filesTotal = &p.FilesTotal
 		}
-		a.send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_DownloadProgress{DownloadProgress: &agentv1.DownloadProgress{
+		a.send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_DownloadProgress{DownloadProgress: &nodev1.DownloadProgress{
 			ItemId: command.GetItemId(), CommandId: command.GetCommandId(), Phase: p.Phase, CurrentFile: p.CurrentFile,
 			BytesDone: p.BytesDone, BytesTotal: bytesTotal, FilesDone: p.FilesDone, FilesTotal: filesTotal,
 		}}})
 	}
 	output, err := a.inspectDownload(commandCtx, spec, cacheRoot, credential, report)
 	output.ItemID = command.GetItemId()
-	if err == nil && command.GetOp() == agentv1.DownloadOp_DOWNLOAD_OP_FETCH && output.State != downloads.ResourceAvailable {
+	if err == nil && command.GetOp() == nodev1.DownloadOp_DOWNLOAD_OP_FETCH && output.State != downloads.ResourceAvailable {
 		if output.State == downloads.ResourceInvalid {
 			err = fmt.Errorf("download.active_file_invalid: existing immutable content is corrupt; no in-place repair")
 		} else {

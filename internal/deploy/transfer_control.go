@@ -9,7 +9,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/db"
 	"github.com/jj-link/local-model-works/internal/downloads"
 	"github.com/jj-link/local-model-works/internal/id"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 // CancelTransfer records cancellation intent before contacting the writer. An
@@ -56,7 +56,7 @@ func (s *Service) CancelTransfer(ctx context.Context, transferID string) error {
 		return err
 	}
 	s.inflightMark(commandID, transferID, 0, "transfer-cancel")
-	if !s.nodes.Send(transfer.DestNode, &agentv1.ServerMessage{Body: &agentv1.ServerMessage_TransferCommand{TransferCommand: &agentv1.TransferCommand{TransferId: commandID, Op: agentv1.TransferOp_TRANSFER_OP_CANCEL, TargetTransferId: transferID}}}) {
+	if !s.nodes.Send(transfer.DestNode, &nodev1.ServerMessage{Body: &nodev1.ServerMessage_TransferCommand{TransferCommand: &nodev1.TransferCommand{TransferId: commandID, Op: nodev1.TransferOp_TRANSFER_OP_CANCEL, TargetTransferId: transferID}}}) {
 		s.inflightTake(commandID)
 	}
 	return nil
@@ -65,7 +65,7 @@ func (s *Service) CancelTransfer(ctx context.Context, transferID string) error {
 // OnTransferCommandResult must precede generic transfer state handling. Only a
 // matching enrolled destination's terminal acknowledgement releases ownership;
 // a placement report or offline observation never proves writer quiescence.
-func (s *Service) OnTransferCommandResult(ctx context.Context, nodeID string, result *agentv1.CommandResult) bool {
+func (s *Service) OnTransferCommandResult(ctx context.Context, nodeID string, result *nodev1.CommandResult) bool {
 	transferID := result.CommandId
 	cancel := false
 	if command, ok := s.inflightPeek(result.CommandId); ok && command.Op == "transfer-cancel" {

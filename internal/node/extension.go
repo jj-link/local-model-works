@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"github.com/jj-link/local-model-works/internal/runtime"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-func (a *Node) handleExtension(ctx context.Context, command *agentv1.ExtensionCommand) {
+func (a *Node) handleExtension(ctx context.Context, command *nodev1.ExtensionCommand) {
 	if command.GetPhase() != "prepare" && command.GetPhase() != "verify" && command.GetPhase() != "stop" {
 		a.extensionResult(command.GetCommandId(), false, 0, "extension phase is invalid", nil)
 		return
@@ -219,8 +219,8 @@ func validateExtensionOutput(schemaJSON, output []byte) error {
 }
 
 func (a *Node) extensionResult(commandID string, ok bool, exitCode int32, message string, output []byte) {
-	a.send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_CommandResult{
-		CommandResult: &agentv1.CommandResult{
+	a.send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_CommandResult{
+		CommandResult: &nodev1.CommandResult{
 			CommandId: commandID, Ok: ok, ExitCode: exitCode, Error: message, OutputJson: output,
 		},
 	}})

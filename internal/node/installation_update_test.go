@@ -19,7 +19,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/recipe"
 	"github.com/jj-link/local-model-works/internal/runtime"
 	"github.com/jj-link/local-model-works/internal/sourceconfig"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 func installationUpdateFixture(t *testing.T) (*recipe.Manifest, *recipe.PackResult, recipe.InstallationUpdateSpec) {
@@ -155,7 +155,7 @@ func TestRecipeUpdateFetchesAndPreparesWithoutLifecycle(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a, base, root := installationUpdateAgent(t, packed)
 			if cached {
-				a.handleArtifact(t.Context(), &agentv1.ArtifactCommand{CommandId: "fetch", Op: agentv1.ArtifactOp_ARTIFACT_OP_FETCH, ArtifactIdentity: "recipe://" + packed.ManifestDigest})
+				a.handleArtifact(t.Context(), &nodev1.ArtifactCommand{CommandId: "fetch", Op: nodev1.ArtifactOp_ARTIFACT_OP_FETCH, ArtifactIdentity: "recipe://" + packed.ManifestDigest})
 				if result := awaitDownloadResult(t, a, "fetch"); !result.Ok {
 					t.Fatal(result.Error)
 				}
@@ -163,7 +163,7 @@ func TestRecipeUpdateFetchesAndPreparesWithoutLifecycle(t *testing.T) {
 					t.Fatalf("ordinary fetch prepared source: %v", paths)
 				}
 			}
-			a.handleArtifact(t.Context(), &agentv1.ArtifactCommand{CommandId: "update", Op: agentv1.ArtifactOp_ARTIFACT_OP_UPDATE_RECIPE, ArtifactIdentity: "recipe://" + packed.ManifestDigest, UpstreamSpecs: payload})
+			a.handleArtifact(t.Context(), &nodev1.ArtifactCommand{CommandId: "update", Op: nodev1.ArtifactOp_ARTIFACT_OP_UPDATE_RECIPE, ArtifactIdentity: "recipe://" + packed.ManifestDigest, UpstreamSpecs: payload})
 			if result := awaitDownloadResult(t, a, "update"); !result.Ok {
 				t.Fatal(result.Error)
 			}
@@ -215,7 +215,7 @@ func TestRecipeUpdateRejectsInjectedTargetContracts(t *testing.T) {
 	a, base, root := installationUpdateAgent(t, packed)
 	input.Rank = 7
 	payload, _ := json.Marshal([]recipe.InstallationUpdateSpec{input})
-	a.handleArtifact(t.Context(), &agentv1.ArtifactCommand{CommandId: "bad-update", Op: agentv1.ArtifactOp_ARTIFACT_OP_UPDATE_RECIPE, ArtifactIdentity: "recipe://" + packed.ManifestDigest, UpstreamSpecs: payload})
+	a.handleArtifact(t.Context(), &nodev1.ArtifactCommand{CommandId: "bad-update", Op: nodev1.ArtifactOp_ARTIFACT_OP_UPDATE_RECIPE, ArtifactIdentity: "recipe://" + packed.ManifestDigest, UpstreamSpecs: payload})
 	if result := awaitDownloadResult(t, a, "bad-update"); result.Ok {
 		t.Fatal("invalid update reported success")
 	}
@@ -279,7 +279,7 @@ func TestRecipeUpdateSupportsNativePackageWithoutUpstreamSpecs(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, base, root := installationUpdateAgent(t, packed)
-	a.handleArtifact(t.Context(), &agentv1.ArtifactCommand{CommandId: "native-update", Op: agentv1.ArtifactOp_ARTIFACT_OP_UPDATE_RECIPE, ArtifactIdentity: "recipe://" + packed.ManifestDigest, UpstreamSpecs: []byte("[]")})
+	a.handleArtifact(t.Context(), &nodev1.ArtifactCommand{CommandId: "native-update", Op: nodev1.ArtifactOp_ARTIFACT_OP_UPDATE_RECIPE, ArtifactIdentity: "recipe://" + packed.ManifestDigest, UpstreamSpecs: []byte("[]")})
 	if result := awaitDownloadResult(t, a, "native-update"); !result.Ok {
 		t.Fatal(result.Error)
 	}

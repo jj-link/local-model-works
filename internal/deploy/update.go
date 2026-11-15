@@ -21,7 +21,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/recipe"
 	"github.com/jj-link/local-model-works/internal/runs"
 	"github.com/jj-link/local-model-works/internal/runtime"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 const repositoryUpdatePollInterval = 250 * time.Millisecond
@@ -967,10 +967,10 @@ func (s *Service) fetchRepositoryUpdatePackage(ctx context.Context, runID string
 	if err != nil {
 		return err
 	}
-	op := agentv1.ArtifactOp_ARTIFACT_OP_FETCH
+	op := nodev1.ArtifactOp_ARTIFACT_OP_FETCH
 	var payload []byte
 	if specs != nil {
-		op = agentv1.ArtifactOp_ARTIFACT_OP_UPDATE_RECIPE
+		op = nodev1.ArtifactOp_ARTIFACT_OP_UPDATE_RECIPE
 		payload, err = json.Marshal(specs)
 		if err != nil {
 			return err
@@ -984,8 +984,8 @@ func (s *Service) fetchRepositoryUpdatePackage(ctx context.Context, runID string
 	s.updateFetchWaiters[commandID] = waiter
 	s.updateMu.Unlock()
 	s.inflightMark(commandID, runID, index, "repository-update-fetch")
-	if !s.nodes.Send(nodeID, &agentv1.ServerMessage{Body: &agentv1.ServerMessage_ArtifactCommand{
-		ArtifactCommand: &agentv1.ArtifactCommand{
+	if !s.nodes.Send(nodeID, &nodev1.ServerMessage{Body: &nodev1.ServerMessage_ArtifactCommand{
+		ArtifactCommand: &nodev1.ArtifactCommand{
 			CommandId: commandID, Op: op, ArtifactIdentity: identity, UpstreamSpecs: payload,
 		},
 	}}) {
@@ -1006,8 +1006,8 @@ func (s *Service) fetchRepositoryUpdatePackage(ctx context.Context, runID string
 		s.updateMu.Unlock()
 	}()
 	cancel := func(cause error) error {
-		if !s.nodes.Send(nodeID, &agentv1.ServerMessage{Body: &agentv1.ServerMessage_ArtifactCommand{
-			ArtifactCommand: &agentv1.ArtifactCommand{CommandId: commandID + "-cancel", Op: agentv1.ArtifactOp_ARTIFACT_OP_CANCEL, TargetCommandId: commandID},
+		if !s.nodes.Send(nodeID, &nodev1.ServerMessage{Body: &nodev1.ServerMessage_ArtifactCommand{
+			ArtifactCommand: &nodev1.ArtifactCommand{CommandId: commandID + "-cancel", Op: nodev1.ArtifactOp_ARTIFACT_OP_CANCEL, TargetCommandId: commandID},
 		}}) {
 			return fmt.Errorf("recipe.update_cancel_unconfirmed: installed device is offline")
 		}

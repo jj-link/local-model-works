@@ -21,12 +21,12 @@ import (
 	"github.com/jj-link/local-model-works/internal/recipebuilder"
 	"github.com/jj-link/local-model-works/internal/runs"
 	"github.com/jj-link/local-model-works/internal/settings"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 type repositoryAPINodes struct{}
 
-func (repositoryAPINodes) Send(string, *agentv1.ServerMessage) bool { return true }
+func (repositoryAPINodes) Send(string, *nodev1.ServerMessage) bool { return true }
 func (repositoryAPINodes) Online(string) bool                       { return true }
 
 func TestEncodedRecipeDigestUsesMountedDecodedParameter(t *testing.T) {

@@ -12,8 +12,8 @@ import (
 	"golang.org/x/net/http2"
 
 	"github.com/jj-link/local-model-works/internal/ca"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
-	agentv1connect "github.com/jj-link/local-model-works/proto/agent/v1/agentv1connect"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
+	nodev1connect "github.com/jj-link/local-model-works/proto/node/v1/nodev1connect"
 )
 
 // enroll performs the first contact with the controller: bootstrap-verified
@@ -59,12 +59,12 @@ func (a *Node) enroll(ctx context.Context) error {
 		return err
 	}
 	tr := &http2.Transport{TLSClientConfig: tlsCfg, AllowHTTP: false}
-	client := agentv1connect.NewEnrollmentServiceClient(httpClient(tr), a.cfg.ServerURL, connect.WithGRPC())
+	client := nodev1connect.NewEnrollmentServiceClient(httpClient(tr), a.cfg.ServerURL, connect.WithGRPC())
 
 	hostname, _ := os.Hostname()
-	resp, err := client.Enroll(ctx, connect.NewRequest(&agentv1.EnrollRequest{
+	resp, err := client.Enroll(ctx, connect.NewRequest(&nodev1.EnrollRequest{
 		Token: a.cfg.Token,
-		Agent: &agentv1.AgentInfo{
+		Agent: &nodev1.NodeInfo{
 			Version:   a.version,
 			Hostname:  hostname,
 			Os:        runtime.GOOS,

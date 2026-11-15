@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/jj-link/local-model-works/internal/config"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 func TestPeerResumeRevalidatesRecordedPrefix(t *testing.T) {
@@ -50,7 +50,7 @@ func TestPeerResumeRevalidatesRecordedPrefix(t *testing.T) {
 func TestOwnedPeerCheckpointSurvivesAgentRestartCleanup(t *testing.T) {
 	root := t.TempDir()
 	a := &Node{cfg: config.Node{StateRoot: root}}
-	command := &agentv1.TransferCommand{TransferId: "attempt", ArtifactIdentity: "file://sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", DestPath: "artifact"}
+	command := &nodev1.TransferCommand{TransferId: "attempt", ArtifactIdentity: "file://sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", DestPath: "artifact"}
 	credential := &transferCred{SourceDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
 	staging, _, err := a.transferCheckpoint(command, credential)
 	if err != nil {

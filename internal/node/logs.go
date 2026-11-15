@@ -14,7 +14,7 @@ import (
 
 	"github.com/jj-link/local-model-works/internal/artifactidentity"
 	"github.com/jj-link/local-model-works/internal/hardware"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -108,8 +108,8 @@ func (t *tailer) run(ctx context.Context) {
 		if complete || ctx.Err() != nil {
 			return
 		}
-		t.a.send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_StateUpdate{
-			StateUpdate: &agentv1.StateUpdate{
+		t.a.send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_StateUpdate{
+			StateUpdate: &nodev1.StateUpdate{
 				DeploymentId: t.key.deploymentID, RunId: t.key.runID, ContainerId: t.id,
 				DiagnosticCode: "logs.unavailable", DiagnosticMessage: err.Error(),
 			},
@@ -163,7 +163,7 @@ captureLoop:
 	}
 	if complete {
 		for _, name := range []string{"stdout", "stderr"} {
-			_ = t.a.sendLog(ctx, &agentv1.LogChunk{
+			_ = t.a.sendLog(ctx, &nodev1.LogChunk{
 				RunId: t.key.runID, DeploymentId: t.key.deploymentID, Rank: t.key.rank,
 				Stream: name, Final: true, EndOffset: uint64(c.state.Offsets[name]),
 			})
@@ -175,7 +175,7 @@ captureLoop:
 // handleLogRequest replays a byte range of one local log stream to the
 // controller (resume from Last-Event-ID / from_offset). Live output is
 // already streamed by the tailer; this covers history and gaps.
-func (a *Node) handleLogRequest(ctx context.Context, req *agentv1.LogRequest) {
+func (a *Node) handleLogRequest(ctx context.Context, req *nodev1.LogRequest) {
 	if validateWorkloadIdentity(req.GetDeploymentId(), req.GetRunId(), req.GetRank()) != nil {
 		return
 	}
@@ -215,7 +215,7 @@ func (a *Node) handleLogRequest(ctx context.Context, req *agentv1.LogRequest) {
 		return
 	}
 	if complete {
-		_ = a.sendLog(ctx, &agentv1.LogChunk{
+		_ = a.sendLog(ctx, &nodev1.LogChunk{
 			RunId: key.runID, DeploymentId: key.deploymentID, Rank: key.rank,
 			Stream: stream, Final: true, EndOffset: end,
 		})
@@ -319,7 +319,7 @@ type placementCandidate struct {
 	Path        string
 	Size        int64
 	State       string
-	Diagnostics []*agentv1.Diagnostic
+	Diagnostics []*nodev1.Diagnostic
 }
 
 // placementCandidates recognizes both <cache>/models--owner--repo and
@@ -459,8 +459,8 @@ func (a *Node) reportPlacements(ctx context.Context) {
 
 func (a *Node) sendPlacement(candidate placementCandidate) {
 	a.rememberPlacement(candidate)
-	a.send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_PlacementReport{
-		PlacementReport: &agentv1.PlacementReport{
+	a.send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_PlacementReport{
+		PlacementReport: &nodev1.PlacementReport{
 			ArtifactId:  candidate.Identity,
 			Path:        candidate.Path,
 			State:       candidate.State,

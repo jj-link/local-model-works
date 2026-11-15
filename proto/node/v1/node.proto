@@ -4,21 +4,21 @@ syntax = "proto3";
 //
 // EnrollmentService exchanges a one-use token for a node client certificate
 // over a TLS connection pinned to the server CA fingerprint.
-// AgentService.Session is the single bidirectional control channel.
+// NodeService.Session is the single bidirectional control channel.
 // PeerTransferService carries resumable artifact bytes between enrolled
 // agents over mTLS on the fabric address.
-package lmw.agent.v1;
+package lmw.node.v1;
 
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/jj-link/local-model-works/proto/agent/v1;agentv1";
+option go_package = "github.com/jj-link/local-model-works/proto/node/v1;nodev1";
 
 service EnrollmentService {
   rpc Enroll(EnrollRequest) returns (EnrollResponse);
 }
 
-service AgentService {
-  rpc Session(stream AgentMessage) returns (stream ServerMessage);
+service NodeService {
+  rpc Session(stream NodeMessage) returns (stream ServerMessage);
 }
 
 service PeerTransferService {
@@ -28,7 +28,7 @@ service PeerTransferService {
 
 message EnrollRequest {
   string token = 1;
-  AgentInfo agent = 2;
+  NodeInfo agent = 2;
   // Fingerprint of the CA the agent pinned at install time (SHA-256 hex).
   string ca_fingerprint = 3;
   // Agent-generated ECDSA P-256 public key (SPKI, PEM). The private key
@@ -36,7 +36,7 @@ message EnrollRequest {
   string public_key_pem = 4;
 }
 
-message AgentInfo {
+message NodeInfo {
   string version = 1;
   string hostname = 2;
   string os = 3;
@@ -52,7 +52,7 @@ message EnrollResponse {
   google.protobuf.Timestamp certificate_expires_at = 5;
 }
 
-message AgentMessage {
+message NodeMessage {
   oneof body {
     Heartbeat heartbeat = 1;
     Inventory inventory = 2;

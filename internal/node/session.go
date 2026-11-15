@@ -20,11 +20,11 @@ import (
 	"github.com/jj-link/local-model-works/internal/recipe"
 	"github.com/jj-link/local-model-works/internal/runtime"
 	"github.com/jj-link/local-model-works/internal/workerssh"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 // bidi is the control-channel stream type (connect bidirectional client).
-type bidi = *connect.BidiStreamForClient[agentv1.AgentMessage, agentv1.ServerMessage]
+type bidi = *connect.BidiStreamForClient[nodev1.NodeMessage, nodev1.ServerMessage]
 
 // errCleanClose signals the controller asked for the session to end.
 var errCleanClose = errors.New("session closed by controller")
@@ -56,12 +56,12 @@ func (a *Node) session(ctx context.Context) error {
 
 	// Report what this node holds and needs.
 	a.refreshDocker()
-	a.send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_Inventory{
+	a.send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_Inventory{
 		Inventory: a.probeInventory(),
 	}})
 	if a.certRemaining() < RotationThreshold {
-		a.send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_RotateCertificate{
-			RotateCertificate: &agentv1.RotateCertificateRequest{CurrentSerial: a.currentSerial()},
+		a.send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_RotateCertificate{
+			RotateCertificate: &nodev1.RotateCertificateRequest{CurrentSerial: a.currentSerial()},
 		}})
 	}
 
@@ -105,34 +105,34 @@ func (a *Node) session(ctx context.Context) error {
 			return err
 		}
 		switch b := res.GetBody().(type) {
-		case *agentv1.ServerMessage_HeartbeatAck:
+		case *nodev1.ServerMessage_HeartbeatAck:
 			// Liveness confirmation; telemetry cadence is local.
-		case *agentv1.ServerMessage_WorkloadCommand:
+		case *nodev1.ServerMessage_WorkloadCommand:
 			go a.handleWorkload(ctx, b.WorkloadCommand)
-		case *agentv1.ServerMessage_LogRequest:
+		case *nodev1.ServerMessage_LogRequest:
 			go a.handleLogRequest(ctx, b.LogRequest)
-		case *agentv1.ServerMessage_TransferCommand:
+		case *nodev1.ServerMessage_TransferCommand:
 			go a.handleTransfer(ctx, b.TransferCommand)
-		case *agentv1.ServerMessage_ArtifactCommand:
+		case *nodev1.ServerMessage_ArtifactCommand:
 			go a.handleArtifact(ctx, b.ArtifactCommand)
-		case *agentv1.ServerMessage_DownloadCommand:
+		case *nodev1.ServerMessage_DownloadCommand:
 			go a.handleDownload(ctx, b.DownloadCommand)
-		case *agentv1.ServerMessage_ExtensionCommand:
+		case *nodev1.ServerMessage_ExtensionCommand:
 			go a.handleExtension(ctx, b.ExtensionCommand)
-		case *agentv1.ServerMessage_WorkerSshCommand:
+		case *nodev1.ServerMessage_WorkerSshCommand:
 			go a.handleWorkerSSH(ctx, b.WorkerSshCommand)
-		case *agentv1.ServerMessage_ReconcileRequest:
+		case *nodev1.ServerMessage_ReconcileRequest:
 			a.noteReconcile(b.ReconcileRequest.GetReason())
 			if b.ReconcileRequest.GetReason() == "artifact.rescan" {
 				a.reportPlacements(ctx)
 			} else {
 				a.reconcile(ctx, b.ReconcileRequest)
 			}
-		case *agentv1.ServerMessage_Certificate:
+		case *nodev1.ServerMessage_Certificate:
 			if err := a.applyCertificate(b.Certificate); err != nil {
 				log.Printf("agent: apply certificate: %v", err)
 			}
-		case *agentv1.ServerMessage_Close:
+		case *nodev1.ServerMessage_Close:
 			return errCleanClose
 		}
 	}
@@ -178,9 +178,9 @@ func (a *Node) sendHeartbeat(stream bidi) error {
 	dockerOK := a.dockerOK
 	dockerVersion := a.dockerVersion
 	a.mu.Unlock()
-	return stream.Send(&agentv1.AgentMessage{
-		Body: &agentv1.AgentMessage_Heartbeat{
-			Heartbeat: &agentv1.Heartbeat{
+	return stream.Send(&nodev1.NodeMessage{
+		Body: &nodev1.NodeMessage_Heartbeat{
+			Heartbeat: &nodev1.Heartbeat{
 				AgentVersion:  a.version,
 				UptimeSeconds: uint64(uptime.Seconds()),
 				DockerOk:      dockerOK,
@@ -195,12 +195,12 @@ func (a *Node) sendHeartbeat(stream bidi) error {
 func (a *Node) sendTelemetry(t hardware.Telemetry) {
 	message := toProtoTelemetry(t)
 	message.Serving = a.serving.drain()
-	a.send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_Telemetry{Telemetry: message}})
+	a.send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_Telemetry{Telemetry: message}})
 }
 
 // probeInventory composes the full node report: host baseline, accelerators
 // (NVML, graceful when absent), Docker state, and configured cache roots.
-func (a *Node) probeInventory() *agentv1.Inventory {
+func (a *Node) probeInventory() *nodev1.Inventory {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	inv := hardware.HostBaseline(ctx)
@@ -259,7 +259,7 @@ func (a *Node) probeInventory() *agentv1.Inventory {
 	if runtime.UpstreamEnabled(a.rt) {
 		out.ProtocolFeatures = append(out.ProtocolFeatures, runtime.UpstreamProtocolFeature, runtime.UpstreamConfigurationProtocolFeature, runtime.UpstreamStatusProtocolFeature, workerssh.ProtocolFeature)
 	}
-	out.DownloadRoots = &agentv1.DownloadRoots{RecipeRoot: filepath.Join(a.cfg.StateRoot, "recipes"), Platform: goruntime.GOOS + "/" + goruntime.GOARCH}
+	out.DownloadRoots = &nodev1.DownloadRoots{RecipeRoot: filepath.Join(a.cfg.StateRoot, "recipes"), Platform: goruntime.GOOS + "/" + goruntime.GOARCH}
 	if storage, err := a.rt.ImageStorage(ctx); err == nil {
 		out.DownloadRoots.ImageRoot = storage.Root
 	}

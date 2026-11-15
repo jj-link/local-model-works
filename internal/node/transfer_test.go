@@ -15,7 +15,7 @@ import (
 
 	"github.com/jj-link/local-model-works/internal/ca"
 	"github.com/jj-link/local-model-works/internal/config"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 func transferTestService(t *testing.T) (*transferService, *transferCred, context.Context) {
@@ -64,19 +64,19 @@ func encodedCredential(t *testing.T, credential *transferCred) string {
 func TestTransferCredentialIsOneUse(t *testing.T) {
 	service, credential, ctx := transferTestService(t)
 	encoded := encodedCredential(t, credential)
-	manifest, err := service.Manifest(ctx, connect.NewRequest(&agentv1.ManifestRequest{
+	manifest, err := service.Manifest(ctx, connect.NewRequest(&nodev1.ManifestRequest{
 		TransferId: credential.TransferID, Credential: encoded, Path: credential.SrcPath,
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	file := manifest.Msg.GetFiles()[0]
-	if _, err := service.ReadChunk(ctx, connect.NewRequest(&agentv1.ReadChunkRequest{
+	if _, err := service.ReadChunk(ctx, connect.NewRequest(&nodev1.ReadChunkRequest{
 		TransferId: credential.TransferID, Credential: encoded, Path: file.GetPath(), Offset: 0, Length: uint32(file.GetSize()),
 	})); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Manifest(ctx, connect.NewRequest(&agentv1.ManifestRequest{
+	if _, err := service.Manifest(ctx, connect.NewRequest(&nodev1.ManifestRequest{
 		TransferId: credential.TransferID, Credential: encoded, Path: credential.SrcPath,
 	})); err == nil {
 		t.Fatal("used transfer credential replayed")
@@ -86,13 +86,13 @@ func TestTransferCredentialIsOneUse(t *testing.T) {
 func TestTransferCredentialRejectsExpiryAndWrongPeer(t *testing.T) {
 	service, credential, ctx := transferTestService(t)
 	credential.ExpUnix = time.Now().Add(-time.Minute).Unix()
-	if _, err := service.Manifest(ctx, connect.NewRequest(&agentv1.ManifestRequest{
+	if _, err := service.Manifest(ctx, connect.NewRequest(&nodev1.ManifestRequest{
 		TransferId: credential.TransferID, Credential: encodedCredential(t, credential), Path: credential.SrcPath,
 	})); err == nil {
 		t.Fatal("expired credential accepted")
 	}
 	service, credential, _ = transferTestService(t)
-	if _, err := service.Manifest(context.Background(), connect.NewRequest(&agentv1.ManifestRequest{
+	if _, err := service.Manifest(context.Background(), connect.NewRequest(&nodev1.ManifestRequest{
 		TransferId: credential.TransferID, Credential: encodedCredential(t, credential), Path: credential.SrcPath,
 	})); err == nil {
 		t.Fatal("credential accepted without destination peer certificate")

@@ -15,7 +15,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/inventory"
 	"github.com/jj-link/local-model-works/internal/recipe"
 	"github.com/jj-link/local-model-works/internal/workerssh"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 func enableWorkerSSH(t *testing.T, h *harness, nodeID string) {
@@ -34,17 +34,17 @@ func enableWorkerSSH(t *testing.T, h *harness, nodeID string) {
 	}
 }
 
-func installWorkerSSHResponder(t *testing.T, h *harness, respond func(*agentv1.WorkerSSHCommand) (workerssh.Result, error)) {
+func installWorkerSSHResponder(t *testing.T, h *harness, respond func(*nodev1.WorkerSSHCommand) (workerssh.Result, error)) {
 	t.Helper()
 	broker := commands.New()
 	h.svc.SetCommands(broker)
-	h.nodes.onSend = func(message *agentv1.ServerMessage) {
+	h.nodes.onSend = func(message *nodev1.ServerMessage) {
 		command := message.GetWorkerSshCommand()
 		if command == nil {
 			return
 		}
 		result, err := respond(command)
-		ack := &agentv1.CommandResult{CommandId: command.CommandId, Ok: err == nil}
+		ack := &nodev1.CommandResult{CommandId: command.CommandId, Ok: err == nil}
 		if err != nil {
 			ack.Error = err.Error()
 		} else {
@@ -57,7 +57,7 @@ func installWorkerSSHResponder(t *testing.T, h *harness, respond func(*agentv1.W
 	}
 }
 
-func successfulWorkerSSH(command *agentv1.WorkerSSHCommand) (workerssh.Result, error) {
+func successfulWorkerSSH(command *nodev1.WorkerSSHCommand) (workerssh.Result, error) {
 	target, username := command.Target, command.Username
 	if target == "" {
 		target = username + "@" + command.Addresses[0]
@@ -80,7 +80,7 @@ func TestWorkerSSHAliasDefaultsRemainInferredAndStable(t *testing.T) {
 	setDeviceSettingsInventory(t, h, "worker", "alice", "/home/alice", "/srv/worker", "192.0.2.2", nil)
 	seedDeviceSettingsRecipe(t, h, "ssh-recipe", deviceSettingsManifest(t))
 	resolutions, probes := 0, 0
-	installWorkerSSHResponder(t, h, func(command *agentv1.WorkerSSHCommand) (workerssh.Result, error) {
+	installWorkerSSHResponder(t, h, func(command *nodev1.WorkerSSHCommand) (workerssh.Result, error) {
 		if command.ResolveOnly {
 			resolutions++
 		} else {
@@ -120,7 +120,7 @@ func TestWorkerSSHChecksExplicitAndProfileTargetsUnchanged(t *testing.T) {
 			setDeviceSettingsInventory(t, h, "worker", "alice", "/home/alice", "/srv/worker", "192.0.2.2", nil)
 			seedDeviceSettingsRecipe(t, h, "ssh-recipe", deviceSettingsManifest(t))
 			bad := "operator@192.0.2.2"
-			installWorkerSSHResponder(t, h, func(command *agentv1.WorkerSSHCommand) (workerssh.Result, error) {
+			installWorkerSSHResponder(t, h, func(command *nodev1.WorkerSSHCommand) (workerssh.Result, error) {
 				if !command.ResolveOnly && command.Target == bad {
 					return workerssh.Result{}, errors.New("Permission denied (publickey)")
 				}
@@ -163,10 +163,10 @@ func TestWorkerSSHFailuresBlockReadiness(t *testing.T) {
 			case "cancelled":
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithCancel(ctx)
-				h.nodes.onSend = func(*agentv1.ServerMessage) { cancel() }
+				h.nodes.onSend = func(*nodev1.ServerMessage) { cancel() }
 				defer cancel()
 			default:
-				installWorkerSSHResponder(t, h, func(command *agentv1.WorkerSSHCommand) (workerssh.Result, error) {
+				installWorkerSSHResponder(t, h, func(command *nodev1.WorkerSSHCommand) (workerssh.Result, error) {
 					result, _ := successfulWorkerSSH(command)
 					switch failure {
 					case "mismatched-host":
@@ -212,7 +212,7 @@ func TestWorkerSSHUsesSelectedCoordinatorAndWorker(t *testing.T) {
 	coordinator := 2
 	manifest.Workloads[0].Upstream.CoordinatorRank = &coordinator
 	seedDeviceSettingsRecipe(t, h, "ssh-recipe", manifest)
-	installWorkerSSHResponder(t, h, func(command *agentv1.WorkerSSHCommand) (workerssh.Result, error) {
+	installWorkerSSHResponder(t, h, func(command *nodev1.WorkerSSHCommand) (workerssh.Result, error) {
 		return workerssh.Result{Target: "stale-alias", Hostname: "192.0.2.2", Username: "alice"}, nil
 	})
 	request := PlanRequest{RecipeDigest: "ssh-recipe", Placements: append(upstreamPlacements(), PlacementOverride{NodeID: "new-head", Rank: 2})}
@@ -251,7 +251,7 @@ func TestWorkerSSHChecksFabricDestinationWithoutReplacingIt(t *testing.T) {
 	}
 	manifest.Workloads[0].Env = map[string]string{"WORKER_IP": "10.42.0.2", "WORKER_USER": "operator"}
 	seedDeviceSettingsRecipe(t, h, "ssh-recipe", manifest)
-	installWorkerSSHResponder(t, h, func(command *agentv1.WorkerSSHCommand) (workerssh.Result, error) {
+	installWorkerSSHResponder(t, h, func(command *nodev1.WorkerSSHCommand) (workerssh.Result, error) {
 		if command.ResolveOnly || command.Target != "operator@10.42.0.2" || !reflect.DeepEqual(command.Addresses, []string{"192.0.2.2", "10.42.0.2"}) {
 			t.Fatalf("source fabric SSH destination changed or selected addresses were lost: %+v", command)
 		}
@@ -280,7 +280,7 @@ func TestWorkerSSHRejectsSharedHeadAddressesAsWorkerDestinations(t *testing.T) {
 	}
 	manifest.Workloads[0].Env = map[string]string{"WORKER_HOST": "head-alias"}
 	seedDeviceSettingsRecipe(t, h, "ssh-recipe", manifest)
-	installWorkerSSHResponder(t, h, func(command *agentv1.WorkerSSHCommand) (workerssh.Result, error) {
+	installWorkerSSHResponder(t, h, func(command *nodev1.WorkerSSHCommand) (workerssh.Result, error) {
 		return workerssh.Result{Target: command.Target, Hostname: "192.0.2.1", Username: "alice"}, nil
 	})
 	plan, err := h.svc.Plan(context.Background(), PlanRequest{RecipeDigest: "ssh-recipe", Placements: upstreamPlacements()})
@@ -297,7 +297,7 @@ func TestWorkerSSHUsesConfiguredUserWhenSourceLeavesUserEmpty(t *testing.T) {
 	}
 	manifest.Workloads[0].Env = map[string]string{"WORKER_IP": "192.0.2.2", "WORKER_USER": ""}
 	seedDeviceSettingsRecipe(t, h, "ssh-recipe", manifest)
-	installWorkerSSHResponder(t, h, func(command *agentv1.WorkerSSHCommand) (workerssh.Result, error) {
+	installWorkerSSHResponder(t, h, func(command *nodev1.WorkerSSHCommand) (workerssh.Result, error) {
 		if command.Target != "192.0.2.2" {
 			return workerssh.Result{}, fmt.Errorf("source expects its configured SSH user, not %q", command.Target)
 		}
@@ -318,7 +318,7 @@ func TestWorkerSSHCreateRechecksBeforeSideEffects(t *testing.T) {
 	if err != nil || !plan.Ready {
 		t.Fatalf("initial preflight failed: %+v, %v", plan, err)
 	}
-	installWorkerSSHResponder(t, h, func(command *agentv1.WorkerSSHCommand) (workerssh.Result, error) {
+	installWorkerSSHResponder(t, h, func(command *nodev1.WorkerSSHCommand) (workerssh.Result, error) {
 		if !command.ResolveOnly {
 			return workerssh.Result{}, errors.New("Permission denied (publickey)")
 		}
@@ -376,7 +376,7 @@ func TestWorkerSSHRestartChecksFrozenDestinationBeforeSideEffects(t *testing.T) 
 	}
 	manifest.Workloads[0].Env = map[string]string{"WORKER_IP": "${cluster.node.1.address}", "WORKER_USER": "alice"}
 	seedDeviceSettingsRecipe(t, h, "ssh-recipe", manifest)
-	installWorkerSSHResponder(t, h, func(command *agentv1.WorkerSSHCommand) (workerssh.Result, error) {
+	installWorkerSSHResponder(t, h, func(command *nodev1.WorkerSSHCommand) (workerssh.Result, error) {
 		user, host, _ := strings.Cut(command.Target, "@")
 		return workerssh.Result{Target: command.Target, Hostname: host, Username: user}, nil
 	})
@@ -386,7 +386,7 @@ func TestWorkerSSHRestartChecksFrozenDestinationBeforeSideEffects(t *testing.T) 
 		t.Fatal(err)
 	}
 	for rank, node := range []string{"head", "worker"} {
-		h.svc.OnStateUpdate(ctx, node, &agentv1.StateUpdate{DeploymentId: deployment.ID, RunId: deployment.RunID, Rank: int32(rank), State: "missing"})
+		h.svc.OnStateUpdate(ctx, node, &nodev1.StateUpdate{DeploymentId: deployment.ID, RunId: deployment.RunID, Rank: int32(rank), State: "missing"})
 	}
 	setDeviceSettingsInventory(t, h, "worker", "alice", "/home/alice", "/srv/worker", "198.51.100.2", nil)
 	h.svc.downloads = &fakeAcquisition{service: h.svc, acquire: func(context.Context, downloads.PlanRequest, bool) error {

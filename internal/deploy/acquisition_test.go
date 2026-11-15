@@ -13,7 +13,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/downloads"
 	"github.com/jj-link/local-model-works/internal/recipe"
 	"github.com/jj-link/local-model-works/internal/runtime"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 type fakeAcquisition struct {
@@ -34,7 +34,7 @@ func (f *fakeAcquisition) PreparePeer(_ context.Context, req downloads.PeerReque
 	if req.Destination != "" && req.Destination != destination {
 		return nil, errors.New("noncanonical destination")
 	}
-	return &downloads.PreparedPeer{Command: &agentv1.TransferCommand{TransferId: req.TransferID, Op: agentv1.TransferOp_TRANSFER_OP_START, Role: "dest", PeerAddress: req.PeerAddress, ArtifactIdentity: req.Identity, SrcPath: req.SourcePath, DestPath: destination}}, nil
+	return &downloads.PreparedPeer{Command: &nodev1.TransferCommand{TransferId: req.TransferID, Op: nodev1.TransferOp_TRANSFER_OP_START, Role: "dest", PeerAddress: req.PeerAddress, ArtifactIdentity: req.Identity, SrcPath: req.SourcePath, DestPath: destination}}, nil
 }
 
 func (f *fakeAcquisition) Plan(ctx context.Context, req downloads.PlanRequest) (*downloads.Plan, error) {
@@ -197,7 +197,7 @@ func TestRequireExistingRechecksEveryLaunchGate(t *testing.T) {
 			h.svc.dispatchNext(context.Background(), dep.ID, 0, dep.RunID, h.svc.placementFor(context.Background(), dep.ID, 0))
 			waitAcquisition(t, h.svc)
 			for _, sent := range h.nodes.workloadCommands() {
-				if sent.msg.GetWorkloadCommand().GetOp() != agentv1.WorkloadOp_WORKLOAD_OP_STOP {
+				if sent.msg.GetWorkloadCommand().GetOp() != nodev1.WorkloadOp_WORKLOAD_OP_STOP {
 					t.Fatalf("failed gate launched operation: %+v", sent.msg)
 				}
 			}
@@ -229,7 +229,7 @@ func TestDownloadMissingCompletesAcquisitionBeforeCreateWithoutPull(t *testing.T
 		acquired.Store(true)
 		return nil
 	}}
-	h.nodes.onSend = func(message *agentv1.ServerMessage) {
+	h.nodes.onSend = func(message *nodev1.ServerMessage) {
 		if message.GetWorkloadCommand() != nil && !acquired.Load() {
 			t.Error("workload dispatched before acquisition completed")
 		}
@@ -239,7 +239,7 @@ func TestDownloadMissingCompletesAcquisitionBeforeCreateWithoutPull(t *testing.T
 		t.Fatal(err)
 	}
 	commands := h.nodes.workloadCommands()
-	if len(commands) != 1 || commands[0].msg.GetWorkloadCommand().GetOp() != agentv1.WorkloadOp_WORKLOAD_OP_CREATE {
+	if len(commands) != 1 || commands[0].msg.GetWorkloadCommand().GetOp() != nodev1.WorkloadOp_WORKLOAD_OP_CREATE {
 		t.Fatalf("post-acquisition operations = %+v", commands)
 	}
 	var spec runtime.ContainerSpec
@@ -400,10 +400,10 @@ func TestTransferCancellationRetainsDestinationUntilAgentBarrier(t *testing.T) {
 	}
 	commands := h.nodes.transferCommands()
 	cancel := commands[len(commands)-1].msg.GetTransferCommand()
-	if cancel.Op != agentv1.TransferOp_TRANSFER_OP_CANCEL || cancel.TargetTransferId != transferID {
+	if cancel.Op != nodev1.TransferOp_TRANSFER_OP_CANCEL || cancel.TargetTransferId != transferID {
 		t.Fatalf("cancellation did not target original writer: %+v", cancel)
 	}
-	h.svc.OnTransferCommandResult(context.Background(), "dest", &agentv1.CommandResult{CommandId: cancel.TransferId, Ok: true})
+	h.svc.OnTransferCommandResult(context.Background(), "dest", &nodev1.CommandResult{CommandId: cancel.TransferId, Ok: true})
 	if state, _ := transferState(t, h, transferID); state != "cancelled" {
 		t.Fatalf("confirmed cancellation state = %s", state)
 	}

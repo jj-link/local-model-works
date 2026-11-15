@@ -23,7 +23,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/inventory"
 	"github.com/jj-link/local-model-works/internal/runs"
 	"github.com/jj-link/local-model-works/internal/runtime"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 // ---------------------------------------------------------------- fixtures
@@ -33,16 +33,16 @@ type fakeNodes struct {
 	mu     sync.Mutex
 	online map[string]bool
 	msgs   []sentMsg
-	onSend func(*agentv1.ServerMessage)
+	onSend func(*nodev1.ServerMessage)
 	settle func()
 }
 
 type sentMsg struct {
 	nodeID string
-	msg    *agentv1.ServerMessage
+	msg    *nodev1.ServerMessage
 }
 
-func (f *fakeNodes) Send(nodeID string, m *agentv1.ServerMessage) bool {
+func (f *fakeNodes) Send(nodeID string, m *nodev1.ServerMessage) bool {
 	f.mu.Lock()
 	if !f.online[nodeID] {
 		f.mu.Unlock()
@@ -452,7 +452,7 @@ func TestAdvertisedAddressRefreshesEndpointAndReadinessWithoutChangingPort(t *te
 	h.svc.readinessProbe = func(_ context.Context, row db.GetDeploymentRow) (bool, string) {
 		return row.Endpoint.String == "100.74.194.53:49152", "waiting for advertised address"
 	}
-	h.svc.OnStateUpdate(ctx, "node-a", &agentv1.StateUpdate{
+	h.svc.OnStateUpdate(ctx, "node-a", &nodev1.StateUpdate{
 		DeploymentId: dep.ID, RunId: dep.RunID, Rank: 0,
 		ContainerId: "running-container", State: "running", EndpointPort: 49152,
 	})
@@ -462,7 +462,7 @@ func TestAdvertisedAddressRefreshesEndpointAndReadinessWithoutChangingPort(t *te
 	}
 	inv.AdvertiseAddress = "100.74.194.53"
 	saveInventory()
-	h.svc.OnStateUpdate(ctx, "node-a", &agentv1.StateUpdate{
+	h.svc.OnStateUpdate(ctx, "node-a", &nodev1.StateUpdate{
 		DeploymentId: dep.ID, RunId: dep.RunID, Rank: 0,
 		ContainerId: "running-container", State: "running",
 	})
@@ -580,14 +580,14 @@ func TestHostPreparationRunsBetweenCreateAndStart(t *testing.T) {
 	deployment := h.createDeployment(t, "recipe-host-prep", PlacementOverride{NodeID: "node", Rank: 0})
 
 	create := h.nodes.workloadCommands()[0].msg.GetWorkloadCommand()
-	if create.GetOp() != agentv1.WorkloadOp_WORKLOAD_OP_CREATE {
+	if create.GetOp() != nodev1.WorkloadOp_WORKLOAD_OP_CREATE {
 		t.Fatalf("operation after acquisition = %s, want CREATE", create.GetOp())
 	}
-	h.svc.OnCommandResult(context.Background(), &agentv1.CommandResult{CommandId: create.GetCommandId(), Ok: true})
+	h.svc.OnCommandResult(context.Background(), &nodev1.CommandResult{CommandId: create.GetCommandId(), Ok: true})
 
 	commands := h.nodes.workloadCommands()
 	prepare := commands[len(commands)-1].msg.GetWorkloadCommand()
-	if prepare.GetOp() != agentv1.WorkloadOp_WORKLOAD_OP_HOST_PREPARE {
+	if prepare.GetOp() != nodev1.WorkloadOp_WORKLOAD_OP_HOST_PREPARE {
 		t.Fatalf("operation after create = %s, want HOST_PREPARE", prepare.GetOp())
 	}
 	if got := ParseDispatch(deploymentRow(t, h, deployment.ID).Dispatch).Get(0); got != PhaseHostPreparing {
@@ -603,9 +603,9 @@ func TestHostPreparationRunsBetweenCreateAndStart(t *testing.T) {
 		t.Fatalf("host preparation spec = %+v", spec.HostPreparation)
 	}
 
-	h.svc.OnCommandResult(context.Background(), &agentv1.CommandResult{CommandId: prepare.GetCommandId(), Ok: true})
+	h.svc.OnCommandResult(context.Background(), &nodev1.CommandResult{CommandId: prepare.GetCommandId(), Ok: true})
 	start := h.nodes.workloadCommands()[len(h.nodes.workloadCommands())-1].msg.GetWorkloadCommand()
-	if start.GetOp() != agentv1.WorkloadOp_WORKLOAD_OP_START {
+	if start.GetOp() != nodev1.WorkloadOp_WORKLOAD_OP_START {
 		t.Fatalf("operation after host preparation = %s, want START", start.GetOp())
 	}
 }
@@ -631,41 +631,41 @@ func TestWorkersFirstPersistsHeadWaitAndStartsWorkerFirst(t *testing.T) {
 
 	for _, sent := range append([]sentMsg(nil), h.nodes.workloadCommands()...) {
 		command := sent.msg.GetWorkloadCommand()
-		if sent.nodeID == "head" && command.GetOp() == agentv1.WorkloadOp_WORKLOAD_OP_CREATE {
-			h.svc.OnCommandResult(context.Background(), &agentv1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
+		if sent.nodeID == "head" && command.GetOp() == nodev1.WorkloadOp_WORKLOAD_OP_CREATE {
+			h.svc.OnCommandResult(context.Background(), &nodev1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
 		}
 	}
 	if got := ParseDispatch(deploymentRow(t, h, deployment.ID).Dispatch).Get(0); got != PhaseHostPrepared {
 		t.Fatalf("head wait phase = %s, want persisted %s", got, PhaseHostPrepared)
 	}
 	for _, sent := range h.nodes.workloadCommands() {
-		if sent.nodeID == "head" && sent.msg.GetWorkloadCommand().GetOp() == agentv1.WorkloadOp_WORKLOAD_OP_START {
+		if sent.nodeID == "head" && sent.msg.GetWorkloadCommand().GetOp() == nodev1.WorkloadOp_WORKLOAD_OP_START {
 			t.Fatal("head started before worker")
 		}
 	}
 
 	for _, sent := range append([]sentMsg(nil), h.nodes.workloadCommands()...) {
 		command := sent.msg.GetWorkloadCommand()
-		if sent.nodeID == "worker" && command.GetOp() == agentv1.WorkloadOp_WORKLOAD_OP_CREATE {
-			h.svc.OnCommandResult(context.Background(), &agentv1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
+		if sent.nodeID == "worker" && command.GetOp() == nodev1.WorkloadOp_WORKLOAD_OP_CREATE {
+			h.svc.OnCommandResult(context.Background(), &nodev1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
 		}
 	}
-	var workerStart *agentv1.WorkloadCommand
+	var workerStart *nodev1.WorkloadCommand
 	for _, sent := range h.nodes.workloadCommands() {
 		command := sent.msg.GetWorkloadCommand()
-		if sent.nodeID == "worker" && command.GetOp() == agentv1.WorkloadOp_WORKLOAD_OP_START {
+		if sent.nodeID == "worker" && command.GetOp() == nodev1.WorkloadOp_WORKLOAD_OP_START {
 			workerStart = command
 		}
 	}
 	if workerStart == nil {
 		t.Fatal("worker START was not dispatched")
 	}
-	h.svc.OnCommandResult(context.Background(), &agentv1.CommandResult{CommandId: workerStart.GetCommandId(), Ok: true})
+	h.svc.OnCommandResult(context.Background(), &nodev1.CommandResult{CommandId: workerStart.GetCommandId(), Ok: true})
 
-	var headStart *agentv1.WorkloadCommand
+	var headStart *nodev1.WorkloadCommand
 	for _, sent := range h.nodes.workloadCommands() {
 		command := sent.msg.GetWorkloadCommand()
-		if sent.nodeID == "head" && command.GetOp() == agentv1.WorkloadOp_WORKLOAD_OP_START {
+		if sent.nodeID == "head" && command.GetOp() == nodev1.WorkloadOp_WORKLOAD_OP_START {
 			headStart = command
 		}
 	}
@@ -777,23 +777,23 @@ func TestExtensionCommandsBracketWorkload(t *testing.T) {
 		t.Fatalf("prepare recovery commands = %+v", extensions)
 	}
 	prepare = extensions[1].msg.GetExtensionCommand()
-	h.svc.OnCommandResult(context.Background(), &agentv1.CommandResult{
+	h.svc.OnCommandResult(context.Background(), &nodev1.CommandResult{
 		CommandId: prepare.GetCommandId(), Ok: true, OutputJson: []byte(`{\"version\":1}`),
 	})
 	workloads := h.nodes.workloadCommands()
-	if len(workloads) != 1 || workloads[0].msg.GetWorkloadCommand().GetOp() != agentv1.WorkloadOp_WORKLOAD_OP_CREATE {
+	if len(workloads) != 1 || workloads[0].msg.GetWorkloadCommand().GetOp() != nodev1.WorkloadOp_WORKLOAD_OP_CREATE {
 		t.Fatalf("workloads after prepare = %+v", workloads)
 	}
-	for _, operation := range []agentv1.WorkloadOp{
-		agentv1.WorkloadOp_WORKLOAD_OP_CREATE,
-		agentv1.WorkloadOp_WORKLOAD_OP_START,
+	for _, operation := range []nodev1.WorkloadOp{
+		nodev1.WorkloadOp_WORKLOAD_OP_CREATE,
+		nodev1.WorkloadOp_WORKLOAD_OP_START,
 	} {
 		commands := h.nodes.workloadCommands()
 		command := commands[len(commands)-1].msg.GetWorkloadCommand()
 		if command.GetOp() != operation {
 			t.Fatalf("operation = %s, want %s", command.GetOp(), operation)
 		}
-		h.svc.OnCommandResult(context.Background(), &agentv1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
+		h.svc.OnCommandResult(context.Background(), &nodev1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
 	}
 	extensions = h.nodes.extensionCommands()
 	if len(extensions) != 3 || extensions[2].msg.GetExtensionCommand().GetPhase() != "verify" {
@@ -809,7 +809,7 @@ func TestExtensionCommandsBracketWorkload(t *testing.T) {
 		t.Fatalf("verify recovery commands = %+v", extensions)
 	}
 	verify = extensions[3].msg.GetExtensionCommand()
-	h.svc.OnCommandResult(context.Background(), &agentv1.CommandResult{
+	h.svc.OnCommandResult(context.Background(), &nodev1.CommandResult{
 		CommandId: verify.GetCommandId(), Ok: true, OutputJson: []byte(`{\"version\":1}`),
 	})
 	if got := ParseDispatch(deploymentRow(t, h, deployment.ID).Dispatch).Get(0); got != PhaseStarted {
@@ -824,9 +824,9 @@ func TestExtensionCommandsBracketWorkload(t *testing.T) {
 	if stopExtension.GetPhase() != "stop" {
 		t.Fatalf("extension stop = %+v", stopExtension)
 	}
-	h.svc.OnCommandResult(context.Background(), &agentv1.CommandResult{CommandId: stopExtension.GetCommandId(), Ok: true})
+	h.svc.OnCommandResult(context.Background(), &nodev1.CommandResult{CommandId: stopExtension.GetCommandId(), Ok: true})
 	workloads = h.nodes.workloadCommands()
-	if got := workloads[len(workloads)-1].msg.GetWorkloadCommand().GetOp(); got != agentv1.WorkloadOp_WORKLOAD_OP_STOP {
+	if got := workloads[len(workloads)-1].msg.GetWorkloadCommand().GetOp(); got != nodev1.WorkloadOp_WORKLOAD_OP_STOP {
 		t.Fatalf("workload operation after extension stop = %s", got)
 	}
 }
@@ -1079,12 +1079,12 @@ func TestStopCompletesFromMissingRank(t *testing.T) {
 	}
 	stops := h.nodes.workloadCommands()
 	last := stops[len(stops)-1]
-	if last.msg.GetWorkloadCommand().GetOp() != agentv1.WorkloadOp_WORKLOAD_OP_STOP {
+	if last.msg.GetWorkloadCommand().GetOp() != nodev1.WorkloadOp_WORKLOAD_OP_STOP {
 		t.Fatalf("last workload op = %v, want STOP", last.msg.GetWorkloadCommand().GetOp())
 	}
 
 	// The agent reports the container is gone.
-	h.svc.OnStateUpdate(ctx, "node-a", &agentv1.StateUpdate{
+	h.svc.OnStateUpdate(ctx, "node-a", &nodev1.StateUpdate{
 		DeploymentId: dep.ID, RunId: dep.RunID, ContainerId: "c1", State: "missing", Rank: 0,
 		DiagnosticCode: "container.missing",
 	})
@@ -1110,7 +1110,7 @@ func TestStopCompletesFromMissingRank(t *testing.T) {
 
 	// A queued pre-stop observation must not regress a confirmed stop.
 	commandCount := len(h.nodes.workloadCommands())
-	h.svc.OnStateUpdate(ctx, "node-a", &agentv1.StateUpdate{
+	h.svc.OnStateUpdate(ctx, "node-a", &nodev1.StateUpdate{
 		DeploymentId: dep.ID, RunId: dep.RunID, ContainerId: "c1", State: "created", Rank: 0,
 	})
 	row = deploymentRow(t, h, dep.ID)
@@ -1122,7 +1122,7 @@ func TestStopCompletesFromMissingRank(t *testing.T) {
 	}
 
 	// A genuinely active container after confirmation is driven back to stop.
-	h.svc.OnStateUpdate(ctx, "node-a", &agentv1.StateUpdate{
+	h.svc.OnStateUpdate(ctx, "node-a", &nodev1.StateUpdate{
 		DeploymentId: dep.ID, RunId: dep.RunID, ContainerId: "c1", State: "running", Rank: 0,
 	})
 	row = deploymentRow(t, h, dep.ID)
@@ -1130,10 +1130,10 @@ func TestStopCompletesFromMissingRank(t *testing.T) {
 		t.Fatalf("running update after stop = %+v, want stopping", row)
 	}
 	commands := h.nodes.workloadCommands()
-	if got := commands[len(commands)-1].msg.GetWorkloadCommand().GetOp(); got != agentv1.WorkloadOp_WORKLOAD_OP_STOP {
+	if got := commands[len(commands)-1].msg.GetWorkloadCommand().GetOp(); got != nodev1.WorkloadOp_WORKLOAD_OP_STOP {
 		t.Fatalf("recovery workload op = %v, want STOP", got)
 	}
-	h.svc.OnStateUpdate(ctx, "node-a", &agentv1.StateUpdate{
+	h.svc.OnStateUpdate(ctx, "node-a", &nodev1.StateUpdate{
 		DeploymentId: dep.ID, RunId: dep.RunID, ContainerId: "c1", State: "missing", Rank: 0,
 	})
 	if row = deploymentRow(t, h, dep.ID); row.ObservedState != "stopped" {
@@ -1153,10 +1153,10 @@ func TestRestartRejectsPreviousRunAndUnscopedStateReports(t *testing.T) {
 	}
 	commands := h.nodes.workloadCommands()
 	stop := commands[len(commands)-1].msg.GetWorkloadCommand()
-	if stop.GetOp() != agentv1.WorkloadOp_WORKLOAD_OP_STOP {
+	if stop.GetOp() != nodev1.WorkloadOp_WORKLOAD_OP_STOP {
 		t.Fatalf("last command = %s, want STOP", stop.GetOp())
 	}
-	h.svc.OnCommandResult(ctx, &agentv1.CommandResult{CommandId: stop.GetCommandId(), Ok: true})
+	h.svc.OnCommandResult(ctx, &nodev1.CommandResult{CommandId: stop.GetCommandId(), Ok: true})
 	if got := runState(t, h, dep.RunID); got != string(runs.Cancelled) {
 		t.Fatalf("original run = %s, want cancelled", got)
 	}
@@ -1169,7 +1169,7 @@ func TestRestartRejectsPreviousRunAndUnscopedStateReports(t *testing.T) {
 		t.Fatalf("restart identity = deployment %s run %s", restarted.ID, restarted.RunID)
 	}
 	driveDeploymentHealthy(t, h, dep.ID, "node-a")
-	h.svc.OnStateUpdate(ctx, "node-a", &agentv1.StateUpdate{
+	h.svc.OnStateUpdate(ctx, "node-a", &nodev1.StateUpdate{
 		DeploymentId: dep.ID, RunId: restarted.RunID, ContainerId: "container-new", State: "running", Rank: 0,
 	})
 	before := deploymentRow(t, h, dep.ID)
@@ -1191,7 +1191,7 @@ func TestRestartRejectsPreviousRunAndUnscopedStateReports(t *testing.T) {
 		{name: "unscoped missing", state: "missing"},
 	} {
 		t.Run(report.name, func(t *testing.T) {
-			h.svc.OnStateUpdate(ctx, "node-a", &agentv1.StateUpdate{
+			h.svc.OnStateUpdate(ctx, "node-a", &nodev1.StateUpdate{
 				DeploymentId:      dep.ID,
 				RunId:             report.runID,
 				ContainerId:       dep.ID,
@@ -1222,7 +1222,7 @@ func TestRestartRejectsPreviousRunAndUnscopedStateReports(t *testing.T) {
 	}
 
 	// The same terminal report from the current run must still fail the workload.
-	h.svc.OnStateUpdate(ctx, "node-a", &agentv1.StateUpdate{
+	h.svc.OnStateUpdate(ctx, "node-a", &nodev1.StateUpdate{
 		DeploymentId:      dep.ID,
 		RunId:             restarted.RunID,
 		ContainerId:       "container-new",
@@ -1279,7 +1279,7 @@ func TestRunningHeadBecomesHealthyOnlyAfterReadinessPasses(t *testing.T) {
 		`{"0":"started"}`, parsed.Host, deployment.ID); err != nil {
 		t.Fatal(err)
 	}
-	update := &agentv1.StateUpdate{
+	update := &nodev1.StateUpdate{
 		DeploymentId: deployment.ID, RunId: deployment.RunID, ContainerId: "container-a", State: "running", Rank: 0,
 	}
 	h.svc.OnStateUpdate(ctx, "node-a", update)
@@ -1335,7 +1335,7 @@ func TestUnexpectedWorkloadTerminationFailsAndStopsDeployment(t *testing.T) {
 				t.Fatalf("seed running deployment: %v", err)
 			}
 
-			update := &agentv1.StateUpdate{
+			update := &nodev1.StateUpdate{
 				DeploymentId:      dep.ID,
 				RunId:             dep.RunID,
 				ContainerId:       "container-a",
@@ -1426,7 +1426,7 @@ func TestUnexpectedRankFailureHoldsLeasesUntilPeersStop(t *testing.T) {
 		t.Fatalf("seed peer lease: %v", err)
 	}
 
-	h.svc.OnStateUpdate(ctx, "node-a", &agentv1.StateUpdate{
+	h.svc.OnStateUpdate(ctx, "node-a", &nodev1.StateUpdate{
 		DeploymentId: dep.ID,
 		RunId:        dep.RunID,
 		ContainerId:  "container-a",
@@ -1453,11 +1453,11 @@ func TestUnexpectedRankFailureHoldsLeasesUntilPeersStop(t *testing.T) {
 	}
 	commands := h.nodes.workloadCommands()
 	last := commands[len(commands)-1]
-	if last.nodeID != "node-b" || last.msg.GetWorkloadCommand().GetOp() != agentv1.WorkloadOp_WORKLOAD_OP_STOP {
+	if last.nodeID != "node-b" || last.msg.GetWorkloadCommand().GetOp() != nodev1.WorkloadOp_WORKLOAD_OP_STOP {
 		t.Fatalf("peer stop command = node %s op %s", last.nodeID, last.msg.GetWorkloadCommand().GetOp())
 	}
 
-	h.svc.OnStateUpdate(ctx, "node-b", &agentv1.StateUpdate{
+	h.svc.OnStateUpdate(ctx, "node-b", &nodev1.StateUpdate{
 		DeploymentId: dep.ID,
 		RunId:        dep.RunID,
 		ContainerId:  "container-b",
@@ -1514,7 +1514,7 @@ func TestStartReDrivesStoppedAndDeleteFreesSlot(t *testing.T) {
 	if _, err := h.svc.Stop(ctx, dep.ID); err != nil {
 		t.Fatalf("stop: %v", err)
 	}
-	h.svc.OnStateUpdate(ctx, "node-a", &agentv1.StateUpdate{
+	h.svc.OnStateUpdate(ctx, "node-a", &nodev1.StateUpdate{
 		DeploymentId: dep.ID, RunId: dep.RunID, ContainerId: "c1", State: "missing", Rank: 0,
 		DiagnosticCode: "container.missing",
 	})
@@ -1545,7 +1545,7 @@ func TestStartReDrivesStoppedAndDeleteFreesSlot(t *testing.T) {
 		t.Fatalf("active gpu leases = %d (err %v), want 1", n, err)
 	}
 	cmds := h.nodes.workloadCommands()
-	if last := cmds[len(cmds)-1].msg.GetWorkloadCommand().GetOp(); last != agentv1.WorkloadOp_WORKLOAD_OP_CREATE {
+	if last := cmds[len(cmds)-1].msg.GetWorkloadCommand().GetOp(); last != nodev1.WorkloadOp_WORKLOAD_OP_CREATE {
 		t.Fatalf("last workload op after start = %v, want CREATE without PULL", last)
 	}
 
@@ -1563,7 +1563,7 @@ func TestStartReDrivesStoppedAndDeleteFreesSlot(t *testing.T) {
 	if _, err := h.svc.Stop(ctx, dep.ID); err != nil {
 		t.Fatalf("second stop: %v", err)
 	}
-	h.svc.OnStateUpdate(ctx, "node-a", &agentv1.StateUpdate{
+	h.svc.OnStateUpdate(ctx, "node-a", &nodev1.StateUpdate{
 		DeploymentId: dep.ID, RunId: started.RunID, ContainerId: "c1", State: "missing", Rank: 0,
 		DiagnosticCode: "container.missing",
 	})
@@ -1627,12 +1627,12 @@ func TestSynchronousStopAckCannotRegressStoppedPhase(t *testing.T) {
 		`{"0":"started"}`, dep.ID); err != nil {
 		t.Fatalf("seed started phase: %v", err)
 	}
-	h.nodes.onSend = func(message *agentv1.ServerMessage) {
+	h.nodes.onSend = func(message *nodev1.ServerMessage) {
 		command := message.GetWorkloadCommand()
-		if command == nil || command.GetOp() != agentv1.WorkloadOp_WORKLOAD_OP_STOP {
+		if command == nil || command.GetOp() != nodev1.WorkloadOp_WORKLOAD_OP_STOP {
 			return
 		}
-		h.svc.OnCommandResult(ctx, &agentv1.CommandResult{
+		h.svc.OnCommandResult(ctx, &nodev1.CommandResult{
 			CommandId:      command.GetCommandId(),
 			Ok:             true,
 			ContainerState: "exited",
@@ -1693,10 +1693,10 @@ func TestRepeatedStopRedrivesUnresolvedRank(t *testing.T) {
 	}
 	commands := h.nodes.workloadCommands()
 	last := commands[len(commands)-1].msg.GetWorkloadCommand()
-	if last.GetOp() != agentv1.WorkloadOp_WORKLOAD_OP_STOP {
+	if last.GetOp() != nodev1.WorkloadOp_WORKLOAD_OP_STOP {
 		t.Fatalf("retry op = %s, want STOP", last.GetOp())
 	}
-	h.svc.OnCommandResult(ctx, &agentv1.CommandResult{CommandId: last.GetCommandId(), Ok: true})
+	h.svc.OnCommandResult(ctx, &nodev1.CommandResult{CommandId: last.GetCommandId(), Ok: true})
 	if got := deploymentRow(t, h, dep.ID).ObservedState; got != "stopped" {
 		t.Fatalf("observed after ack = %s, want stopped", got)
 	}
@@ -1732,12 +1732,12 @@ func TestRejectedStopReportsDiagnosticAndRetainsResourcesUntilRetry(t *testing.T
 	}
 	commands := h.nodes.workloadCommands()
 	stop := commands[len(commands)-1].msg.GetWorkloadCommand()
-	if stop.GetOp() != agentv1.WorkloadOp_WORKLOAD_OP_STOP {
+	if stop.GetOp() != nodev1.WorkloadOp_WORKLOAD_OP_STOP {
 		t.Fatalf("last operation = %s, want STOP", stop.GetOp())
 	}
 	runBeforeRejection := runState(t, h, dep.RunID)
 	const rejection = "refusing to stop containers owned by another installation"
-	h.svc.OnCommandResult(ctx, &agentv1.CommandResult{
+	h.svc.OnCommandResult(ctx, &nodev1.CommandResult{
 		CommandId: stop.GetCommandId(), Ok: false, Error: rejection,
 	})
 
@@ -1783,13 +1783,13 @@ func TestRejectedStopReportsDiagnosticAndRetainsResourcesUntilRetry(t *testing.T
 		t.Fatalf("explicit retry command count = %d, want %d", len(retried), len(commands)+1)
 	}
 	retry := retried[len(retried)-1].msg.GetWorkloadCommand()
-	if retry.GetOp() != agentv1.WorkloadOp_WORKLOAD_OP_STOP || retry.GetCommandId() == stop.GetCommandId() {
+	if retry.GetOp() != nodev1.WorkloadOp_WORKLOAD_OP_STOP || retry.GetCommandId() == stop.GetCommandId() {
 		t.Fatalf("explicit retry did not send a fresh STOP: %+v", retry)
 	}
 	if got := activeGPULeases(); got != 1 {
 		t.Fatalf("retry released unconfirmed GPU lease: active = %d, want 1", got)
 	}
-	h.svc.OnCommandResult(ctx, &agentv1.CommandResult{CommandId: retry.GetCommandId(), Ok: true})
+	h.svc.OnCommandResult(ctx, &nodev1.CommandResult{CommandId: retry.GetCommandId(), Ok: true})
 	row := deploymentRow(t, h, dep.ID)
 	if row.DesiredState != "stopped" || row.ObservedState != "stopped" || ParseDispatch(row.Dispatch).Get(0) != PhaseStopped {
 		t.Fatalf("confirmed retry did not finish stop: %+v", row)
@@ -1873,7 +1873,7 @@ func TestStartPersistsReplannedPlacementAndRetainsFailedRun(t *testing.T) {
 		`{"0":"started"}`, `{"old":true}`, dep.ID); err != nil {
 		t.Fatalf("seed running deployment: %v", err)
 	}
-	h.svc.OnStateUpdate(ctx, "node-a", &agentv1.StateUpdate{
+	h.svc.OnStateUpdate(ctx, "node-a", &nodev1.StateUpdate{
 		DeploymentId:      dep.ID,
 		RunId:             dep.RunID,
 		ContainerId:       "container-old",
@@ -1984,8 +1984,8 @@ func TestPlanNamesDeploymentOccupyingCompatibleGPU(t *testing.T) {
 	waitAcquisition(t, h.svc)
 	for _, command := range h.nodes.workloadCommands() {
 		workload := command.msg.GetWorkloadCommand()
-		if workload.GetOp() == agentv1.WorkloadOp_WORKLOAD_OP_STOP {
-			h.svc.OnCommandResult(ctx, &agentv1.CommandResult{CommandId: workload.GetCommandId(), Ok: true})
+		if workload.GetOp() == nodev1.WorkloadOp_WORKLOAD_OP_STOP {
+			h.svc.OnCommandResult(ctx, &nodev1.CommandResult{CommandId: workload.GetCommandId(), Ok: true})
 		}
 	}
 	ready, err := h.svc.Plan(ctx, PlanRequest{RecipeDigest: "recipe-gpu"})

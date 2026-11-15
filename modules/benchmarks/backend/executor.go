@@ -19,7 +19,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/jobs"
 	"github.com/jj-link/local-model-works/internal/runtime"
 	"github.com/jj-link/local-model-works/internal/workload"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 // Timeout budget for one grader dispatch sequence. PULL may fetch the
@@ -699,30 +699,30 @@ func (m *Module) cleanupHarborOwnership(ctx context.Context, imageRef string, c 
 	}
 	c.Logf("[benchmark] harbor ownership cleanup starting")
 	if spec.ImageDigest != "" {
-		if _, err := runWorkloadOp(ctx, d, agentv1.WorkloadOp_WORKLOAD_OP_PULL, specJSON, pullTimeout); err != nil {
+		if _, err := runWorkloadOp(ctx, d, nodev1.WorkloadOp_WORKLOAD_OP_PULL, specJSON, pullTimeout); err != nil {
 			c.Logf("[benchmark] harbor ownership cleanup pull: %v", err)
 		}
 	}
-	if _, err := runWorkloadOp(ctx, d, agentv1.WorkloadOp_WORKLOAD_OP_CREATE, specJSON, createTimeout); err != nil {
+	if _, err := runWorkloadOp(ctx, d, nodev1.WorkloadOp_WORKLOAD_OP_CREATE, specJSON, createTimeout); err != nil {
 		c.Logf("[benchmark] harbor ownership cleanup create: %v", err)
 		return
 	}
-	if _, err := runWorkloadOp(ctx, d, agentv1.WorkloadOp_WORKLOAD_OP_START, nil, startTimeout); err != nil {
+	if _, err := runWorkloadOp(ctx, d, nodev1.WorkloadOp_WORKLOAD_OP_START, nil, startTimeout); err != nil {
 		c.Logf("[benchmark] harbor ownership cleanup start: %v", err)
-		_, _ = d.Do(context.WithoutCancel(ctx), agentv1.WorkloadOp_WORKLOAD_OP_REMOVE, nil, cleanupTimeout)
+		_, _ = d.Do(context.WithoutCancel(ctx), nodev1.WorkloadOp_WORKLOAD_OP_REMOVE, nil, cleanupTimeout)
 		return
 	}
 	result, err := waitCoordinator(ctx, d, ownershipCleanupTimeout)
 	if err != nil {
 		c.Logf("[benchmark] harbor ownership cleanup wait: %v", err)
-		_, _ = d.Do(context.WithoutCancel(ctx), agentv1.WorkloadOp_WORKLOAD_OP_STOP, nil, cleanupTimeout)
-		_, _ = d.Do(context.WithoutCancel(ctx), agentv1.WorkloadOp_WORKLOAD_OP_REMOVE, nil, cleanupTimeout)
+		_, _ = d.Do(context.WithoutCancel(ctx), nodev1.WorkloadOp_WORKLOAD_OP_STOP, nil, cleanupTimeout)
+		_, _ = d.Do(context.WithoutCancel(ctx), nodev1.WorkloadOp_WORKLOAD_OP_REMOVE, nil, cleanupTimeout)
 		return
 	}
 	if result.GetExitCode() != 0 {
 		c.Logf("[benchmark] harbor ownership cleanup exited %d", result.GetExitCode())
 	}
-	_, _ = d.Do(context.WithoutCancel(ctx), agentv1.WorkloadOp_WORKLOAD_OP_REMOVE, nil, cleanupTimeout)
+	_, _ = d.Do(context.WithoutCancel(ctx), nodev1.WorkloadOp_WORKLOAD_OP_REMOVE, nil, cleanupTimeout)
 	c.Logf("[benchmark] harbor ownership cleanup complete")
 }
 
@@ -861,7 +861,7 @@ func (m *Module) runTerminalBench(ctx context.Context, c *jobs.Context) (map[str
 
 	if spec.ImageDigest != "" {
 		c.Logf("[benchmark] harbor runner pull %s", imageRef)
-		if _, err := runWorkloadOp(ctx, d, agentv1.WorkloadOp_WORKLOAD_OP_PULL, specJSON, pullTimeout); err != nil {
+		if _, err := runWorkloadOp(ctx, d, nodev1.WorkloadOp_WORKLOAD_OP_PULL, specJSON, pullTimeout); err != nil {
 			return nil, fmt.Errorf("pull coordinator: %w", err)
 		}
 	} else {
@@ -875,8 +875,8 @@ func (m *Module) runTerminalBench(ctx context.Context, c *jobs.Context) (map[str
 		}
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 		defer cancel()
-		_, _ = d.Do(cleanupCtx, agentv1.WorkloadOp_WORKLOAD_OP_STOP, nil, cleanupTimeout)
-		_, _ = d.Do(cleanupCtx, agentv1.WorkloadOp_WORKLOAD_OP_REMOVE, nil, cleanupTimeout)
+		_, _ = d.Do(cleanupCtx, nodev1.WorkloadOp_WORKLOAD_OP_STOP, nil, cleanupTimeout)
+		_, _ = d.Do(cleanupCtx, nodev1.WorkloadOp_WORKLOAD_OP_REMOVE, nil, cleanupTimeout)
 	}()
 	defer func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), ownershipCleanupTimeout)
@@ -885,10 +885,10 @@ func (m *Module) runTerminalBench(ctx context.Context, c *jobs.Context) (map[str
 	}()
 
 	c.Logf("[benchmark] harbor coordinator starting (workspace %s)", c.Workspace)
-	if _, err := runWorkloadOp(ctx, d, agentv1.WorkloadOp_WORKLOAD_OP_CREATE, specJSON, createTimeout); err != nil {
+	if _, err := runWorkloadOp(ctx, d, nodev1.WorkloadOp_WORKLOAD_OP_CREATE, specJSON, createTimeout); err != nil {
 		return nil, fmt.Errorf("create coordinator: %w", err)
 	}
-	if _, err := runWorkloadOp(ctx, d, agentv1.WorkloadOp_WORKLOAD_OP_START, nil, startTimeout); err != nil {
+	if _, err := runWorkloadOp(ctx, d, nodev1.WorkloadOp_WORKLOAD_OP_START, nil, startTimeout); err != nil {
 		return nil, fmt.Errorf("start coordinator: %w", err)
 	}
 	result, err := waitCoordinator(ctx, d, harborCommandTimeout)
@@ -929,7 +929,7 @@ func (m *Module) runTerminalBench(ctx context.Context, c *jobs.Context) (map[str
 	}
 	logf("[benchmark] harbor run imported (%s)", payload.Bundle)
 	removed = true
-	if _, err := d.Do(context.Background(), agentv1.WorkloadOp_WORKLOAD_OP_REMOVE, nil, removeTimeout); err != nil {
+	if _, err := d.Do(context.Background(), nodev1.WorkloadOp_WORKLOAD_OP_REMOVE, nil, removeTimeout); err != nil {
 		logf("[benchmark] harbor: remove: %v", err)
 	}
 	return map[string]any{
@@ -940,7 +940,7 @@ func (m *Module) runTerminalBench(ctx context.Context, c *jobs.Context) (map[str
 }
 
 // runWorkloadOp wraps Client.Do with result acknowledgement handling.
-func runWorkloadOp(ctx context.Context, d *workload.Client, op agentv1.WorkloadOp, spec []byte, timeout time.Duration) (*agentv1.CommandResult, error) {
+func runWorkloadOp(ctx context.Context, d *workload.Client, op nodev1.WorkloadOp, spec []byte, timeout time.Duration) (*nodev1.CommandResult, error) {
 	result, err := d.Do(ctx, op, spec, timeout)
 	if err != nil {
 		return nil, err
@@ -953,7 +953,7 @@ func runWorkloadOp(ctx context.Context, d *workload.Client, op agentv1.WorkloadO
 
 // waitCoordinator polls the coordinator container until it exits, enforces
 // the harbor timeout, and returns the terminal INSPECT result.
-func waitCoordinator(ctx context.Context, d *workload.Client, limit time.Duration) (*agentv1.CommandResult, error) {
+func waitCoordinator(ctx context.Context, d *workload.Client, limit time.Duration) (*nodev1.CommandResult, error) {
 	deadline := time.NewTimer(limit)
 	defer deadline.Stop()
 	ticker := time.NewTicker(pollInterval)
@@ -965,7 +965,7 @@ func waitCoordinator(ctx context.Context, d *workload.Client, limit time.Duratio
 		case <-deadline.C:
 			return nil, fmt.Errorf("harbor coordinator exceeded %s", harborCommandTimeout)
 		case <-ticker.C:
-			result, err := runWorkloadOp(ctx, d, agentv1.WorkloadOp_WORKLOAD_OP_INSPECT, nil, inspectTimeout)
+			result, err := runWorkloadOp(ctx, d, nodev1.WorkloadOp_WORKLOAD_OP_INSPECT, nil, inspectTimeout)
 			if err != nil {
 				return nil, err
 			}
@@ -1211,16 +1211,16 @@ func (m *Module) runLanguage(ctx context.Context, d *workload.Client, runID stri
 		if removed {
 			return
 		}
-		if _, err := d.Do(ctx, agentv1.WorkloadOp_WORKLOAD_OP_STOP, nil, cleanupTimeout); err != nil {
+		if _, err := d.Do(ctx, nodev1.WorkloadOp_WORKLOAD_OP_STOP, nil, cleanupTimeout); err != nil {
 			logf("[benchmark] %s: stop during teardown: %v", lang, err)
 		}
-		if _, err := d.Do(ctx, agentv1.WorkloadOp_WORKLOAD_OP_REMOVE, nil, cleanupTimeout); err != nil {
+		if _, err := d.Do(ctx, nodev1.WorkloadOp_WORKLOAD_OP_REMOVE, nil, cleanupTimeout); err != nil {
 			logf("[benchmark] %s: remove during teardown: %v", lang, err)
 		}
 	}()
 
 	logf("[benchmark] %s: pulling grader image %s", lang, graderImages[lang])
-	cr, err := d.Do(ctx, agentv1.WorkloadOp_WORKLOAD_OP_PULL, specJSON, pullTimeout)
+	cr, err := d.Do(ctx, nodev1.WorkloadOp_WORKLOAD_OP_PULL, specJSON, pullTimeout)
 	if err != nil {
 		return nil, nil, fmt.Errorf("pull: %w", err)
 	}
@@ -1228,13 +1228,13 @@ func (m *Module) runLanguage(ctx context.Context, d *workload.Client, runID stri
 		return nil, nil, fmt.Errorf("pull failed: %s", cr.Error)
 	}
 	logf("[benchmark] %s: creating and starting grader container", lang)
-	if cr, err = d.Do(ctx, agentv1.WorkloadOp_WORKLOAD_OP_CREATE, specJSON, createTimeout); err != nil {
+	if cr, err = d.Do(ctx, nodev1.WorkloadOp_WORKLOAD_OP_CREATE, specJSON, createTimeout); err != nil {
 		return nil, nil, fmt.Errorf("create: %w", err)
 	}
 	if !cr.Ok && !strings.Contains(cr.Error, "exists") {
 		return nil, nil, fmt.Errorf("create failed: %s", cr.Error)
 	}
-	if cr, err = d.Do(ctx, agentv1.WorkloadOp_WORKLOAD_OP_START, nil, startTimeout); err != nil {
+	if cr, err = d.Do(ctx, nodev1.WorkloadOp_WORKLOAD_OP_START, nil, startTimeout); err != nil {
 		return nil, nil, fmt.Errorf("start: %w", err)
 	}
 	if !cr.Ok && !strings.Contains(cr.Error, "already running") {
@@ -1253,7 +1253,7 @@ poll:
 			if time.Now().After(deadline) {
 				return nil, nil, fmt.Errorf("grader did not exit within %s", languageCap)
 			}
-			cr, err := d.Do(ctx, agentv1.WorkloadOp_WORKLOAD_OP_INSPECT, nil, inspectTimeout)
+			cr, err := d.Do(ctx, nodev1.WorkloadOp_WORKLOAD_OP_INSPECT, nil, inspectTimeout)
 			if err != nil {
 				if ctx.Err() != nil {
 					return nil, nil, ctx.Err()
@@ -1297,7 +1297,7 @@ poll:
 	if ctx.Err() != nil {
 		return nil, nil, ctx.Err()
 	}
-	if _, err := d.Do(finishCtx, agentv1.WorkloadOp_WORKLOAD_OP_REMOVE, nil, removeTimeout); err != nil {
+	if _, err := d.Do(finishCtx, nodev1.WorkloadOp_WORKLOAD_OP_REMOVE, nil, removeTimeout); err != nil {
 		logf("[benchmark] %s: remove: %v", lang, err)
 	} else {
 		removed = true

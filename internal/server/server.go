@@ -35,7 +35,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/servingtelemetry"
 	"github.com/jj-link/local-model-works/internal/settings"
 	"github.com/jj-link/local-model-works/internal/telemetry"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 const sessionCookie = "lmw_session"
@@ -122,8 +122,8 @@ func New(d Deps) *Server {
 	compilerRegistry := repositorycompiler.NewRegistry(v)
 	recipes.SetRepositoryCompilerRegistry(compilerRegistry)
 	recipes.SetInstallHook(func() {
-		nodes.Broadcast(&agentv1.ServerMessage{Body: &agentv1.ServerMessage_ReconcileRequest{
-			ReconcileRequest: &agentv1.ReconcileRequest{Reason: "artifact.rescan"},
+		nodes.Broadcast(&nodev1.ServerMessage{Body: &nodev1.ServerMessage_ReconcileRequest{
+			ReconcileRequest: &nodev1.ReconcileRequest{Reason: "artifact.rescan"},
 		}})
 	})
 	go recipes.RunUpdateChecker(d.Ctx, recipe.DefaultUpdateCheckInterval)

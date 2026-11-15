@@ -27,8 +27,8 @@ import (
 	"github.com/jj-link/local-model-works/internal/config"
 	"github.com/jj-link/local-model-works/internal/hardware"
 	"github.com/jj-link/local-model-works/internal/runtime"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
-	agentv1connect "github.com/jj-link/local-model-works/proto/agent/v1/agentv1connect"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
+	nodev1connect "github.com/jj-link/local-model-works/proto/node/v1/nodev1connect"
 )
 
 // RotationThreshold is when the agent asks the controller for a renewed
@@ -80,7 +80,7 @@ type Node struct {
 	// sendQ carries agent→server messages that are event-driven (results,
 	// state updates, log chunks, placements, progress). The session send
 	// loop is the only stream writer.
-	sendQ chan *agentv1.AgentMessage
+	sendQ chan *nodev1.NodeMessage
 
 	// serving reads statistics for sources without a metrics endpoint.
 	serving *servingCollector
@@ -98,7 +98,7 @@ func New(cfg config.Node, version, commit string, rt runtime.Runtime, drv hardwa
 		rt:               rt,
 		acc:              drv,
 		startTime:        time.Now(),
-		sendQ:            make(chan *agentv1.AgentMessage, 256),
+		sendQ:            make(chan *nodev1.NodeMessage, 256),
 		extensionRuns:    map[string]*extensionRun{},
 		extensionStopped: map[string]bool{},
 		acquisitions:     map[string]*acquisitionAttempt{},
@@ -343,13 +343,13 @@ func (a *Node) clientTransport() (*http2.Transport, error) {
 }
 
 // sessionClient builds the Connect client for the control channel.
-func (a *Node) sessionClient(ctx context.Context) agentv1connect.AgentServiceClient {
+func (a *Node) sessionClient(ctx context.Context) nodev1connect.NodeServiceClient {
 	tr, err := a.clientTransport()
 	if err != nil {
 		log.Printf("agent: transport: %v", err)
 		return nil
 	}
-	return agentv1connect.NewAgentServiceClient(httpClient(tr), a.cfg.ServerURL, connect.WithGRPC())
+	return nodev1connect.NewNodeServiceClient(httpClient(tr), a.cfg.ServerURL, connect.WithGRPC())
 }
 
 // certRemaining returns how long the current node certificate is valid.
@@ -377,7 +377,7 @@ func (a *Node) certRemaining() time.Duration {
 
 // send queues one agent→server message; it drops (with a log line) rather
 // than block the producer when the session is wedged.
-func (a *Node) send(m *agentv1.AgentMessage) {
+func (a *Node) send(m *nodev1.NodeMessage) {
 	select {
 	case a.sendQ <- m:
 	default:

@@ -27,7 +27,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/nodes"
 	"github.com/jj-link/local-model-works/internal/settings"
 	"github.com/jj-link/local-model-works/internal/telemetry"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 // Module is the fleet backend.
@@ -267,8 +267,8 @@ func (m *Module) rotateCertificate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if m.env.Nodes.Online(id) {
-		m.env.Nodes.Send(id, &agentv1.ServerMessage{Body: &agentv1.ServerMessage_Certificate{
-			Certificate: &agentv1.Certificate{
+		m.env.Nodes.Send(id, &nodev1.ServerMessage{Body: &nodev1.ServerMessage_Certificate{
+			Certificate: &nodev1.Certificate{
 				NodeCertificatePem: string(certPEM),
 				CaCertificatePem:   string(m.env.CA.PEMCert()),
 				ExpiresAt:          timestamppb.New(expires),

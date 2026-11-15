@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/jj-link/local-model-works/internal/runtime"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 // workloads owns the agent's container lifecycle state: which managed
@@ -104,7 +104,7 @@ func validateSpecIdentity(spec *runtime.ContainerSpec, deploymentID, runID strin
 
 // handleWorkload executes one container lifecycle command and reports the
 // result.
-func (a *Node) handleWorkload(ctx context.Context, wc *agentv1.WorkloadCommand) {
+func (a *Node) handleWorkload(ctx context.Context, wc *nodev1.WorkloadCommand) {
 	w := a.workloads
 	cmdID := wc.GetCommandId()
 	deploymentID, runID := wc.GetDeploymentId(), wc.GetRunId()
@@ -130,7 +130,7 @@ func (a *Node) handleWorkload(ctx context.Context, wc *agentv1.WorkloadCommand) 
 	}
 
 	switch wc.GetOp() {
-	case agentv1.WorkloadOp_WORKLOAD_OP_PULL:
+	case nodev1.WorkloadOp_WORKLOAD_OP_PULL:
 		if spec == nil {
 			a.result(cmdID, false, 0, "pull requires a container spec", "", "")
 			return
@@ -140,7 +140,7 @@ func (a *Node) handleWorkload(ctx context.Context, wc *agentv1.WorkloadCommand) 
 			return
 		}
 		a.result(cmdID, true, 0, "", "", "")
-	case agentv1.WorkloadOp_WORKLOAD_OP_CREATE:
+	case nodev1.WorkloadOp_WORKLOAD_OP_CREATE:
 		if spec == nil {
 			a.result(cmdID, false, 0, "create requires a container spec", "", "")
 			return
@@ -172,7 +172,7 @@ func (a *Node) handleWorkload(ctx context.Context, wc *agentv1.WorkloadCommand) 
 			return
 		}
 		a.result(cmdID, true, 0, "", id, "")
-	case agentv1.WorkloadOp_WORKLOAD_OP_HOST_PREPARE:
+	case nodev1.WorkloadOp_WORKLOAD_OP_HOST_PREPARE:
 		if spec == nil || spec.HostPreparation == nil {
 			a.result(cmdID, false, 0, "host.prepare_missing: host preparation requires a managed container spec", "", "")
 			return
@@ -190,7 +190,7 @@ func (a *Node) handleWorkload(ctx context.Context, wc *agentv1.WorkloadCommand) 
 			return
 		}
 		a.result(cmdID, true, 0, "", "", "")
-	case agentv1.WorkloadOp_WORKLOAD_OP_START:
+	case nodev1.WorkloadOp_WORKLOAD_OP_START:
 		if spec == nil {
 			w.mu.Lock()
 			spec = w.specs[name]
@@ -214,7 +214,7 @@ func (a *Node) handleWorkload(ctx context.Context, wc *agentv1.WorkloadCommand) 
 		}
 		a.result(cmdID, true, 0, "", id, "")
 		w.startTailer(ctx, wc.GetRunId(), wc.GetDeploymentId(), wc.GetRank(), id)
-	case agentv1.WorkloadOp_WORKLOAD_OP_STOP:
+	case nodev1.WorkloadOp_WORKLOAD_OP_STOP:
 		id, err := a.resolve(name, deploymentID, runID, wc.GetRank())
 		if err != nil {
 			a.result(cmdID, false, 0, err.Error(), "", "")
@@ -225,7 +225,7 @@ func (a *Node) handleWorkload(ctx context.Context, wc *agentv1.WorkloadCommand) 
 			return
 		}
 		a.result(cmdID, true, 0, "", id, "")
-	case agentv1.WorkloadOp_WORKLOAD_OP_REMOVE:
+	case nodev1.WorkloadOp_WORKLOAD_OP_REMOVE:
 		id, err := a.resolve(name, deploymentID, runID, wc.GetRank())
 		if err != nil {
 			a.result(cmdID, false, 0, err.Error(), "", "")
@@ -241,7 +241,7 @@ func (a *Node) handleWorkload(ctx context.Context, wc *agentv1.WorkloadCommand) 
 		}
 		w.stopTailer(wc.GetRunId(), wc.GetDeploymentId(), wc.GetRank())
 		a.result(cmdID, true, 0, "", "", "")
-	case agentv1.WorkloadOp_WORKLOAD_OP_INSPECT:
+	case nodev1.WorkloadOp_WORKLOAD_OP_INSPECT:
 		id, err := a.resolve(name, deploymentID, runID, wc.GetRank())
 		if err != nil {
 			a.result(cmdID, false, 0, err.Error(), "", "")
@@ -253,12 +253,12 @@ func (a *Node) handleWorkload(ctx context.Context, wc *agentv1.WorkloadCommand) 
 			return
 		}
 		a.resultInfo(cmdID, true, int32(info.ExitCode), info.Error, info.ID, info.State, info.OOMKilled)
-	case agentv1.WorkloadOp_WORKLOAD_OP_LOGS:
+	case nodev1.WorkloadOp_WORKLOAD_OP_LOGS:
 		if _, err := a.resolve(name, deploymentID, runID, wc.GetRank()); err != nil {
 			a.result(cmdID, false, 0, err.Error(), "", "")
 			return
 		}
-		a.handleLogRequest(ctx, &agentv1.LogRequest{
+		a.handleLogRequest(ctx, &nodev1.LogRequest{
 			RunId:        wc.GetRunId(),
 			DeploymentId: wc.GetDeploymentId(),
 			Rank:         wc.GetRank(),
@@ -307,8 +307,8 @@ func (a *Node) result(cmdID string, ok bool, exit int32, errMsg, containerID, st
 }
 
 func (a *Node) resultInfo(cmdID string, ok bool, exit int32, errMsg, containerID, state string, oomKilled bool) {
-	a.send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_CommandResult{
-		CommandResult: &agentv1.CommandResult{
+	a.send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_CommandResult{
+		CommandResult: &nodev1.CommandResult{
 			CommandId:      cmdID,
 			Ok:             ok,
 			ExitCode:       exit,
@@ -327,7 +327,7 @@ func isWorkloadStateContainer(c *runtime.ContainerInfo) bool {
 // reconcile re-derives container reality after (re)connect or controller
 // restart: start the state monitor, report current state, and tail logs
 // for running containers.
-func (a *Node) reconcile(sessCtx context.Context, req *agentv1.ReconcileRequest) {
+func (a *Node) reconcile(sessCtx context.Context, req *nodev1.ReconcileRequest) {
 	w := a.workloads
 	w.startMonitor(sessCtx)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -427,7 +427,7 @@ func (w *workloads) tick(ctx context.Context) {
 	}
 	w.mu.Unlock()
 	for _, g := range gone {
-		w.sendState(&agentv1.StateUpdate{
+		w.sendState(&nodev1.StateUpdate{
 			DeploymentId:      g.st.dep,
 			RunId:             g.st.run,
 			ContainerId:       g.id,
@@ -461,7 +461,7 @@ func (w *workloads) reportState(c *runtime.ContainerInfo) {
 	if !changed {
 		return
 	}
-	update := &agentv1.StateUpdate{
+	update := &nodev1.StateUpdate{
 		DeploymentId: dep,
 		RunId:        run,
 		ContainerId:  c.ID,
@@ -488,13 +488,13 @@ func (w *workloads) reportState(c *runtime.ContainerInfo) {
 	w.sendState(update)
 }
 
-func (w *workloads) sendState(su *agentv1.StateUpdate) {
-	w.a.send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_StateUpdate{StateUpdate: su}})
+func (w *workloads) sendState(su *nodev1.StateUpdate) {
+	w.a.send(&nodev1.NodeMessage{Body: &nodev1.NodeMessage_StateUpdate{StateUpdate: su}})
 }
 
 // applyCertificate persists a rotated node certificate. The rotated cert
 // reuses the node's original key, so only the certificate changes.
-func (a *Node) applyCertificate(cert *agentv1.Certificate) error {
+func (a *Node) applyCertificate(cert *nodev1.Certificate) error {
 	certPEM := []byte(cert.GetNodeCertificatePem())
 	if err := os.WriteFile(a.cfg.NodeCertPath(), certPEM, 0o644); err != nil {
 		return err

@@ -15,7 +15,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/downloads"
 	"github.com/jj-link/local-model-works/internal/recipe"
 	"github.com/jj-link/local-model-works/internal/runtime"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 func decodeInstallationUpdate(raw []byte) ([]recipe.InstallationUpdateSpec, error) {
@@ -31,7 +31,7 @@ func decodeInstallationUpdate(raw []byte) ([]recipe.InstallationUpdateSpec, erro
 	return inputs, nil
 }
 
-func (a *Node) handleRecipeUpdate(ctx context.Context, command *agentv1.ArtifactCommand) {
+func (a *Node) handleRecipeUpdate(ctx context.Context, command *nodev1.ArtifactCommand) {
 	inputs, err := decodeInstallationUpdate(command.GetUpstreamSpecs())
 	if err != nil {
 		a.downloadResult(command.GetCommandId(), nil, err)

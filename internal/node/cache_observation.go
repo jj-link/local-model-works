@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 func placementKey(candidate placementCandidate) string {
@@ -80,7 +80,7 @@ func (a *Node) rescanPlacements(ctx context.Context) {
 			}
 			old.State = "invalid"
 			old.Size = 0
-			old.Diagnostics = []*agentv1.Diagnostic{{Code: "artifact.path_removed", Severity: "error", Message: "Previously observed snapshot no longer exists", Resource: old.Path}}
+			old.Diagnostics = []*nodev1.Diagnostic{{Code: "artifact.path_removed", Severity: "error", Message: "Previously observed snapshot no longer exists", Resource: old.Path}}
 			a.sendPlacement(old)
 		}
 	}

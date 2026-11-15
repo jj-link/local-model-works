@@ -18,11 +18,11 @@ import (
 	"github.com/jj-link/local-model-works/internal/jobs"
 	"github.com/jj-link/local-model-works/internal/recipe"
 	"github.com/jj-link/local-model-works/internal/runs"
-	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
+	nodev1 "github.com/jj-link/local-model-works/proto/node/v1"
 )
 
 type NodeSender interface {
-	Send(string, *agentv1.ServerMessage) bool
+	Send(string, *nodev1.ServerMessage) bool
 	Online(string) bool
 }
 type Error struct {
@@ -191,9 +191,9 @@ func (s *Service) inspect(ctx context.Context, node string, spec ResourceSpec, c
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	command, item := newID(), newID()
-	return s.command(ctx, node, command, item, spec, agentv1.DownloadOp_DOWNLOAD_OP_INSPECT, "", credentials)
+	return s.command(ctx, node, command, item, spec, nodev1.DownloadOp_DOWNLOAD_OP_INSPECT, "", credentials)
 }
-func (s *Service) command(ctx context.Context, node, command, item string, spec ResourceSpec, op agentv1.DownloadOp, target string, credentials []CredentialSelection) (CommandOutput, error) {
+func (s *Service) command(ctx context.Context, node, command, item string, spec ResourceSpec, op nodev1.DownloadOp, target string, credentials []CredentialSelection) (CommandOutput, error) {
 	if !s.SupportsNode(ctx, node) {
 		return CommandOutput{}, failure("download.agent_upgrade_required", "Device does not advertise downloads-v1", 422)
 	}
@@ -209,19 +209,19 @@ func (s *Service) command(ctx context.Context, node, command, item string, spec 
 	s.waiters[command] = w
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.waiters, command); s.mu.Unlock() }()
-	cmd := &agentv1.DownloadCommand{CommandId: command, ItemId: item, Op: op, ResourceJson: []byte(encoded(spec)), TargetCommandId: target}
+	cmd := &nodev1.DownloadCommand{CommandId: command, ItemId: item, Op: op, ResourceJson: []byte(encoded(spec)), TargetCommandId: target}
 	if material != nil {
 		cmd.CredentialJson = []byte(encoded(material))
 	}
 	s.dispatchMu.Lock()
-	if op == agentv1.DownloadOp_DOWNLOAD_OP_FETCH {
+	if op == nodev1.DownloadOp_DOWNLOAD_OP_FETCH {
 		row, e := s.q.GetDownloadItem(ctx, item)
 		if e != nil || row.State != "transferring" || row.CommandID.String != command {
 			s.dispatchMu.Unlock()
 			return CommandOutput{}, failure("download.cancelled", "Acquisition no longer owns an active dispatch", 409)
 		}
 	}
-	sent := s.nodes.Send(node, &agentv1.ServerMessage{Body: &agentv1.ServerMessage_DownloadCommand{DownloadCommand: cmd}})
+	sent := s.nodes.Send(node, &nodev1.ServerMessage{Body: &nodev1.ServerMessage_DownloadCommand{DownloadCommand: cmd}})
 	s.dispatchMu.Unlock()
 	if !sent {
 		return CommandOutput{}, failure("download.node_offline", "Device is offline; acquisition requires explicit resume", 409)
@@ -233,7 +233,7 @@ func (s *Service) command(ctx context.Context, node, command, item string, spec 
 		return CommandOutput{}, ctx.Err()
 	}
 }
-func (s *Service) OnResult(ctx context.Context, node string, result *agentv1.CommandResult) bool {
+func (s *Service) OnResult(ctx context.Context, node string, result *nodev1.CommandResult) bool {
 	s.mu.Lock()
 	w := s.waiters[result.CommandId]
 	s.mu.Unlock()
