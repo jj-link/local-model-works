@@ -228,14 +228,26 @@ The previous [`tonyd2wild/GLM-5.3-Flash-NVFP4-DFlash2-2x-DGX-Spark`](https://git
 
 Ranks 1–3 are placement holders. They hold their node, GPU and fabric leases and report `running` as soon as they are armed, which lets the head start. They run no setup, lifecycle or status command, never clone the source and observe no Docker containers. The deployment's health is therefore the head's status plus the `/health` readiness probe on port `8888`.
 
-**Settings.** `fleet_file` (bound to `FLEET`), `tokenizer` and `cf_mlp` are required absolute paths on the hosts. They are not shell-expanded, so `~` does not work, and the last two must not contain spaces. `cfmlp_cml.bin` must be at the same path on all four Sparks. LMW binds `DSGB10_PROD=1` and `DSGB10_PORT=8888`. It sets `DSGB10_ADDR` to `127.0.0.1` plus the head's LMW serving address, which is the address the endpoint and readiness probe use; other host addresses are not served. `DSGB10_FRONT_ARGS` is `--tokenizer <tokenizer> --encoding 1017 --model-name deepseek-v4.1-flash`. `DSGB10_ENGINE_ARGS` is the published profile: a `1,048,576`-token context, 16 slots with 4 large ones, OEA, head-4 and Markov drafts, the `cf_mlp` certificate gate, and `DSGB10_RING_DIRECT=2` for the switched ring. Upstream's other inputs, such as `MIN_AVAIL_GIB`, `START_WAIT` and `DSGB10_KEEP_GIB`, are optional settings; leaving them unset keeps upstream's defaults.
+**Settings.** `fleet_file` (bound to `FLEET`), `tokenizer` and `cf_mlp` are required absolute paths on the hosts. They are not shell-expanded, so `~` does not work, and the last two must not contain spaces. `cfmlp_cml.bin` must be at the same path on all four Sparks. `vision_addr` is the image encoder's `HOST:PORT`, default `127.0.0.1:18950`. LMW binds `DSGB10_PROD=1` and `DSGB10_PORT=8888`. It sets `DSGB10_ADDR` to `127.0.0.1` plus the head's LMW serving address, which is the address the endpoint and readiness probe use; other host addresses are not served. `DSGB10_FRONT_ARGS` is `--tokenizer <tokenizer> --encoding 1017 --model-name deepseek-v4.1-flash --max-tokens 65536 --vision-addr <vision_addr>`. `DSGB10_ENGINE_ARGS` is the published profile with LMW's slot layout: a `524,288`-token context in 12 equal slots with time-slicing off (`--slice 0`), OEA, head-4 and Markov drafts, the `cf_mlp` certificate gate, and `DSGB10_RING_DIRECT=2` for the switched ring. Upstream's other inputs, such as `MIN_AVAIL_GIB`, `START_WAIT` and `DSGB10_KEEP_GIB`, are optional settings; leaving them unset keeps upstream's defaults.
 
 **No API key.** Upstream refuses to start without a mode-600 API key file and passes it to `dsfront`. LMW's readiness probe and clients send no key, so a reviewed source edit deletes the two key-file checks in `check()` and the `--api-key-file "$KEY"` argument pair in `start_front()`. Any other change to those lines makes the compiler reject the source. As a result, `/v1` on port `8888` is unauthenticated on loopback and on the head's serving address. Restrict network access to trusted clients. Clients use `http://<head-address>:8888/v1` and model `deepseek-v4.1-flash`.
+
+**Images.** `dsfront` always runs with `--vision-addr`, so it accepts `image_url` and `image` parts and sends them to upstream's image encoder (`tools/vision/vision_encoder.py`, [`docs/vision.md`](https://github.com/Picom-code/pico-dgx-ds4/blob/f2117916f2a4cac0f79fa41680ebd39bf5d42b51/ds41f-4xgx10-switchless/docs/vision.md)). The encoder runs the checkpoint's own `inference/vision.py` and uses about 1 GiB of GPU memory on the head. Upstream's service does not start it, and LMW does not either: run it on the head out of band. While it is unreachable, image requests answer 503 and text requests are unaffected. `input_image` (Responses API), audio and video parts are refused. Upstream names no container image; the following uses NGC PyTorch 26.07 by digest, a copy of the encoder from the pinned commit at a path that does not change with the LMW installation, and the head's checkpoint read-only:
+
+```bash
+mkdir -p ~/dsgb10/vision
+git -C <checkout> show f2117916f2a4cac0f79fa41680ebd39bf5d42b51:ds41f-4xgx10-switchless/tools/vision/vision_encoder.py > ~/dsgb10/vision/vision_encoder.py
+docker run -d --name dsgx10-vision --restart unless-stopped --gpus all --net=host --memory=6g -e VISION_PRELOAD=1 \
+  -v <checkpoint dir>:/model:ro -v ~/dsgb10/vision:/app:ro --entrypoint python3 \
+  nvcr.io/nvidia/pytorch@sha256:2140e699b3beaf7f96a0081fd9c9406bc3832b435cdb60dfa2d261f7d2f34a1c \
+  /app/vision_encoder.py --host 127.0.0.1 --port 18950
+```
 
 **Prerequisites, all provided outside LMW:**
 - Four GB10 Sparks on one switched RoCE v2 subnet that share a GID index, and an `ok` `roce` fabric whose members are all four.
 - The fleet file on the head. It lists the ranks in LMW placement order (`RANK0` is the head) with SSH targets, both rails, `GID_INDEX`, `SERVICE_DIR`, `RING_LOCK` and the weights, Engram, hash map and spill paths.
 - The rank weight files, Engram shards, hash map and `cfmlp_cml.bin` at those paths.
+- Upstream's image encoder at `vision_addr` on the head, for image input.
 - Noninteractive (`BatchMode`) SSH from the head agent's account to ranks 1–3.
 - At least `100 GiB` of available memory on every Spark, so nothing else can be loaded on them.
 - Upstream's host settings, such as `kho=off`.

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jj-link/local-model-works/internal/db"
@@ -134,7 +135,8 @@ func TestDSGB10FourSparkPlanAndHealth(t *testing.T) {
 			if preview.NodeID != "spark4" || len(execution.Status) != 2 || len(execution.Install) != 3 || len(preview.Configuration) != 4 ||
 				execution.TelemetryFormat() != "dsgb10" ||
 				preview.Environment["DSGB10_ADDR"] != "127.0.0.1 100.64.0.4" || preview.Environment["FLEET"] != "/home/jjlink/fleet.conf" ||
-				preview.Environment["DSGB10_PORT"] != "8888" || preview.Environment["DSGB10_PROD"] != "1" {
+				preview.Environment["DSGB10_PORT"] != "8888" || preview.Environment["DSGB10_PROD"] != "1" ||
+				!strings.HasSuffix(preview.Environment["DSGB10_FRONT_ARGS"], " --vision-addr 127.0.0.1:18950") {
 				t.Fatalf("coordinator preview: %+v", preview)
 			}
 			continue

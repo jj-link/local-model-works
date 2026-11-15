@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Feature: `deepseek-v41-flash-dsgb10-spark-tp4` accepts image input. dsfront refused every `image_url` part with 400 "image, audio and video input are not supported" because the recipe never passed `--vision-addr`, although the pinned source and the DeepSeek-V4.1-Flash-1017 checkpoint support images. dsfront now always runs with `--vision-addr ${setting.vision_addr}` (new `vision_addr` setting, default `127.0.0.1:18950`, upstream's encoder address). The image encoder (`tools/vision/vision_encoder.py`) runs on the head outside LMW, as upstream documents it; while it is unreachable, image requests answer 503 and text requests are unaffected. The README's DSGB10 settings also now describe the current engine profile (524,288 tokens, 12 equal slots, `--slice 0`) instead of the old 1,048,576-token, 16-slot one.
+
 - Fix: the deployment page shows the OpenAI-compatible API base (`http://host:port/v1`), not the recipe's readiness path. The endpoint record carries the readiness probe path, so a DSGB10 deployment's copyable URL read `/health`, which is not an API.
 +
 - Fix: DSGB10 serving statistics count a request beyond the engine's slots as waiting rather than as an active slot. dsfront's in-flight count covers every request past its gate; with time slicing off the engine decodes at most its slots and queues the rest, so `slots active` could exceed `slots total`. A zero running count is now shown as 0, not "—", whenever the waiting gauge is present.

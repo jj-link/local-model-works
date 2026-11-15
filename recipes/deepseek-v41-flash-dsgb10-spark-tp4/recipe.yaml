@@ -20,7 +20,11 @@ metadata:
     the head agent, noninteractive head-to-worker SSH, and at least 100 GiB
     available memory on every Spark. LMW removes upstream's API-key
     requirement with a reviewed source edit; port 8888 serves unauthenticated
-    on 127.0.0.1 and the head's LMW address. Stop ends the supervisor, which
+    on 127.0.0.1 and the head's LMW address. dsfront always accepts image
+    input and sends images to upstream's image encoder
+    (tools/vision/vision_encoder.py) at vision_addr, which the operator runs
+    on the head out of band; while it is unreachable, image requests answer
+    503 and text requests are unaffected. Stop ends the supervisor, which
     stops every rank. Port 8888 conflicts with other cluster servers.
   # Upstream: MIT (pico-dgx-ds4, a fork of blaesus/dsgx10); retain LICENSE and NOTICE.
   license: MIT
@@ -52,6 +56,11 @@ parameters:
     type: string
     minLength: 1
     description: Absolute path of cfmlp_cml.bin (tools/stack4), identical on all four Sparks, passed to every rank as DSGB10_CF_MLP. Must not contain spaces.
+  - name: vision_addr
+    type: string
+    minLength: 1
+    default: "127.0.0.1:18950"
+    description: HOST:PORT of upstream's image encoder (tools/vision/vision_encoder.py, docs/vision.md), reachable from the head, passed to dsfront as --vision-addr. Must not contain spaces.
 workloads:
   - ranks: [0, 1, 2, 3]
     upstream:
@@ -71,7 +80,7 @@ workloads:
       DSGB10_PROD: "1"
       DSGB10_PORT: "8888"
       DSGB10_ADDR: "127.0.0.1 ${node.address}"
-      DSGB10_FRONT_ARGS: "--tokenizer ${setting.tokenizer} --encoding 1017 --model-name deepseek-v4.1-flash --max-tokens 65536"
+      DSGB10_FRONT_ARGS: "--tokenizer ${setting.tokenizer} --encoding 1017 --model-name deepseek-v4.1-flash --max-tokens 65536 --vision-addr ${setting.vision_addr}"
       DSGB10_ENGINE_ARGS: "--max-ctx 524288 --slots 12 --slice 0 --setenv DSGB10_BUDGET=1 --setenv DSGB10_OEA=4,12,9 --setenv DSGB10_DRAFT1=6 --setenv DSGB10_WIDE=64 --setenv DSGB10_WIDE_COST=24,2.2,57,1.1 --draft-head4 --draft-markov8 --setenv DSGB10_HEAD4_C1=1 --setenv DSGB10_CF_MLP=${setting.cf_mlp} --setenv DSGB10_CF_ALPHA=1.0 --setenv DSGB10_CERT=1 --setenv DSGB10_RING_DIRECT=2"
     permissions: [host.upstream-exec]
     ports:

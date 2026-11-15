@@ -82,7 +82,7 @@ func TestDSGB10PinnedCompiler(t *testing.T) {
 		"DSGB10_PROD":        "1",
 		"DSGB10_PORT":        "8888",
 		"DSGB10_ADDR":        "127.0.0.1 ${node.address}",
-		"DSGB10_FRONT_ARGS":  "--tokenizer ${setting.tokenizer} --encoding 1017 --model-name deepseek-v4.1-flash --max-tokens 65536",
+		"DSGB10_FRONT_ARGS":  "--tokenizer ${setting.tokenizer} --encoding 1017 --model-name deepseek-v4.1-flash --max-tokens 65536 --vision-addr ${setting.vision_addr}",
 		"DSGB10_ENGINE_ARGS": "--max-ctx 524288 --slots 12 --slice 0 --setenv DSGB10_BUDGET=1 --setenv DSGB10_OEA=4,12,9 --setenv DSGB10_DRAFT1=6 --setenv DSGB10_WIDE=64 --setenv DSGB10_WIDE_COST=24,2.2,57,1.1 --draft-head4 --draft-markov8 --setenv DSGB10_HEAD4_C1=1 --setenv DSGB10_CF_MLP=${setting.cf_mlp} --setenv DSGB10_CF_ALPHA=1.0 --setenv DSGB10_CERT=1 --setenv DSGB10_RING_DIRECT=2",
 	} {
 		if workload.Env[key] != want {
@@ -93,6 +93,9 @@ func TestDSGB10PinnedCompiler(t *testing.T) {
 		if p := manifest.ParameterByName(name); p == nil || p.Optional || p.Default != nil {
 			t.Fatalf("operator path %s must be a required setting: %+v", name, p)
 		}
+	}
+	if p := manifest.ParameterByName("vision_addr"); p == nil || p.Optional || p.Default != "127.0.0.1:18950" {
+		t.Fatalf("vision_addr must default to upstream's encoder address: %+v", p)
 	}
 	if manifest.ParameterByName("dsgb10_key_file") != nil {
 		t.Fatal("the removed API-key input is still offered as a setting")
