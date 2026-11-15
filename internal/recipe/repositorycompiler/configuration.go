@@ -75,6 +75,15 @@ func compileConfiguration(manifest *recipe.Manifest, readSource func(string) ([]
 			if err := collector.dsgb10WithoutKey(file, content, name); err != nil {
 				return layoutError(name, err)
 			}
+			if err := collector.dsgb10TokenCounter(readSource); err != nil {
+				return err
+			}
+			if err := collector.dsgb10PauseOnEnd(readSource); err != nil {
+				return err
+			}
+			if err := collector.dsgb10CancelOrphans(readSource); err != nil {
+				return err
+			}
 		}
 		if strings.HasPrefix(name, "start-deepseek-") {
 			const dependency = "docker-compose.dspark.yml"

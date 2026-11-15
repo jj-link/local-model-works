@@ -87,6 +87,9 @@ func digestFile(ctx context.Context, path string) (string, int64, error) {
 	}
 	hash := sha256.New()
 	size, err := io.Copy(hash, contextReader{ctx: ctx, reader: file})
+	// Verification reads whole model files; their pages would otherwise stay
+	// cached and take memory a starting model needs.
+	dropFileCache(file)
 	if err != nil {
 		return "", 0, err
 	}

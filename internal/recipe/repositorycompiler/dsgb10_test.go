@@ -82,8 +82,8 @@ func TestDSGB10PinnedCompiler(t *testing.T) {
 		"DSGB10_PROD":        "1",
 		"DSGB10_PORT":        "8888",
 		"DSGB10_ADDR":        "127.0.0.1 ${node.address}",
-		"DSGB10_FRONT_ARGS":  "--tokenizer ${setting.tokenizer} --encoding 1017 --model-name deepseek-v4.1-flash",
-		"DSGB10_ENGINE_ARGS": "--max-ctx 1048576 --slots 16 --big-slots 4 --setenv DSGB10_BUDGET=1 --setenv DSGB10_OEA=4,12,9 --setenv DSGB10_DRAFT1=6 --setenv DSGB10_WIDE=64 --setenv DSGB10_WIDE_COST=24,2.2,57,1.1 --draft-head4 --draft-markov8 --setenv DSGB10_HEAD4_C1=1 --setenv DSGB10_CF_MLP=${setting.cf_mlp} --setenv DSGB10_CF_ALPHA=1.0 --setenv DSGB10_CERT=1 --setenv DSGB10_RING_DIRECT=2",
+		"DSGB10_FRONT_ARGS":  "--tokenizer ${setting.tokenizer} --encoding 1017 --model-name deepseek-v4.1-flash --max-tokens 65536",
+		"DSGB10_ENGINE_ARGS": "--max-ctx 524288 --slots 12 --slice 0 --setenv DSGB10_BUDGET=1 --setenv DSGB10_OEA=4,12,9 --setenv DSGB10_DRAFT1=6 --setenv DSGB10_WIDE=64 --setenv DSGB10_WIDE_COST=24,2.2,57,1.1 --draft-head4 --draft-markov8 --setenv DSGB10_HEAD4_C1=1 --setenv DSGB10_CF_MLP=${setting.cf_mlp} --setenv DSGB10_CF_ALPHA=1.0 --setenv DSGB10_CERT=1 --setenv DSGB10_RING_DIRECT=2",
 	} {
 		if workload.Env[key] != want {
 			t.Fatalf("%s = %q, want %q", key, workload.Env[key], want)
@@ -102,8 +102,15 @@ func TestDSGB10PinnedCompiler(t *testing.T) {
 		t.Fatalf("cluster endpoint changed: %+v %+v", workload.Ports, workload.Readiness)
 	}
 
-	// The reviewed edits remove upstream's key-file requirement and nothing else.
-	if len(upstream.Configuration) != 1 || upstream.Configuration[0].Path != "engine/server/service.sh" {
+	if upstream.TelemetryFormat() != "dsgb10" {
+		t.Fatalf("telemetry format = %q, want dsgb10", upstream.TelemetryFormat())
+	}
+	// The reviewed edits remove upstream's key-file requirement, add the
+	// front-end's live token counter, cancel abandoned non-streaming requests
+	// and make an ending request pause its batch, and nothing else.
+	if len(upstream.Configuration) != 4 || upstream.Configuration[0].Path != "engine/server/service.sh" ||
+		upstream.Configuration[1].Path != dsgb10GateSource || upstream.Configuration[2].Path != dsgb10ServerSource ||
+		upstream.Configuration[3].Path != dsgb10ServeSource {
 		t.Fatalf("unexpected source configuration: %+v", upstream.Configuration)
 	}
 	original, err := dsgb10Fixture("engine/server/service.sh")
@@ -133,7 +140,71 @@ func TestDSGB10PinnedCompiler(t *testing.T) {
 	}
 	encoded, err := json.Marshal(upstream.Configuration)
 	if err != nil || strings.Contains(string(encoded), `"parameter"`) {
-		t.Fatalf("key removal must be fixed, not an operator setting: %s", encoded)
+		t.Fatalf("source edits must be fixed, not operator settings: %s", encoded)
+	}
+	for i, want := range map[int][]string{
+		1: {
+			"pub static GENERATED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);\n",
+			"pub fn tokens_per_second() -> f64 {",
+			"}\n\nstruct State {",
+			`passed {} refused {} generated {}",`,
+			"            s.refused,\n            GENERATED.load(std::sync::atomic::Ordering::Relaxed)\n        )",
+			"    pub fn in_flight(&self) -> u32 {\n        self.st.lock().unwrap().in_flight\n    }\n\n    pub fn status(&self, connected: bool) -> String {",
+		},
+		2: {
+			"EngineEvent::Tokens(t) => {\n                    crate::gate::record_tokens(t.ids.len() as u64);\n                    self.first_token",
+			".route(\"/health\", get(health))\n        .route(\"/metrics\", get(metrics))",
+			"dsgb10:requests_running {}\\n\",\n        crate::gate::tokens_per_second(),\n        app.gate.in_flight()",
+			"}\n\nasync fn health(",
+			dsgb10ReviewedNonStreaming,
+		},
+	} {
+		original, err := dsgb10Fixture(upstream.Configuration[i].Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		patched, err := sourceconfig.Apply(original, resolved[i].Edits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		added := 0
+		for _, snippet := range want {
+			if !strings.Contains(string(patched), snippet) {
+				t.Fatalf("%s lacks the edit %q", upstream.Configuration[i].Path, snippet)
+			}
+		}
+		replaced := 0
+		for _, edit := range resolved[i].Edits {
+			// Only the non-streaming answer is replaced; every other edit inserts.
+			if edit.Start != edit.End {
+				if string(original[edit.Start:edit.End]) != dsgb10NonStreaming || edit.Replacement != dsgb10ReviewedNonStreaming {
+					t.Fatalf("%s: unexpected replacement of %q", upstream.Configuration[i].Path, original[edit.Start:edit.End])
+				}
+				replaced++
+			}
+			added += len(edit.Replacement) - (edit.End - edit.Start)
+		}
+		if want := map[int]int{1: 0, 2: 1}[i]; replaced != want {
+			t.Fatalf("%s: %d replacements, want %d", upstream.Configuration[i].Path, replaced, want)
+		}
+		if len(patched) != len(original)+added {
+			t.Fatalf("%s changed more than the reviewed edits", upstream.Configuration[i].Path)
+		}
+	}
+	// The engine's batch pause rule: a request that ends pauses its batch.
+	original, err = dsgb10Fixture(dsgb10ServeSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patched, err := sourceconfig.Apply(original, resolved[3].Edits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(patched), dsgb10PauseRule) || !strings.Contains(string(patched), dsgb10PauseNote+"      "+dsgb10ReviewedPauseRule) {
+		t.Fatal("the batch pause rule was not replaced by the reviewed one")
+	}
+	if len(patched) != len(original)+len(dsgb10PauseNote)+len(dsgb10ReviewedPauseRule)-len(dsgb10PauseRule) {
+		t.Fatal("serve.cpp changed more than the pause rule")
 	}
 }
 
@@ -144,6 +215,9 @@ func TestDSGB10RejectsChangedLifecycle(t *testing.T) {
 		"key argument renamed":      {"engine/server/service.sh", `--api-key-file "$KEY"`, `--key-file "$KEY"`},
 		"engine input dropped":      {"engine/server/service.sh", "DSGB10_ENGINE_ARGS", "DSGB10_ENGINE_ARGV"},
 		"sourced dependency absent": {"engine/server/ringlock.sh", "", ""},
+		"token stream renamed":      {"frontend/src/server.rs", "EngineEvent::Tokens(t) => {\n", "EngineEvent::Tokens(tokens) => {\n"},
+		"gate status reworded":      {"frontend/src/gate.rs", `refused {}",`, `rejected {}",`},
+		"batch pause rule changed":  {"engine/server/serve.cpp", `(ends || admissible())`, `(admissible() || ends)`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			source := dsgb10Source(t)

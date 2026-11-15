@@ -207,6 +207,7 @@ func (a *Agent) handleWorkload(ctx context.Context, wc *agentv1.WorkloadCommand)
 			a.result(cmdID, false, 0, err.Error(), "", "")
 			return
 		}
+		a.dropPageCacheBeforeStart(ctx)
 		if err := a.rt.Start(ctx, id); err != nil {
 			a.result(cmdID, false, 0, err.Error(), id, "")
 			return

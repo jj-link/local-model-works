@@ -3370,6 +3370,61 @@ type MonitorTarget struct {
 	Parameters map[string]any
 }
 
+// ServingReport is what the controller adds to an agent-read serving sample
+// from the deployment's own record.
+type ServingReport struct {
+	Model string
+	// Slots and Context are the configured session slots and context length,
+	// 0 when the deployment's settings do not state them.
+	Slots, Context int32
+}
+
+// ServingReporter reports whether nodeID hosts a rank of the desired-running
+// deployment, with its persisted endpoint model and configured capacity, so
+// serving statistics an agent reads are accepted only from a node the
+// deployment runs on.
+func (s *Service) ServingReporter(ctx context.Context, deploymentID, nodeID string) (ServingReport, bool, error) {
+	row, err := s.q.GetDeployment(ctx, deploymentID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ServingReport{}, false, nil
+	}
+	if err != nil {
+		return ServingReport{}, false, err
+	}
+	placements := ParsePlacementSet(row.Placement)
+	if row.DesiredState != "running" || len(placements.RanksOnNode(nodeID)) == 0 {
+		return ServingReport{}, false, nil
+	}
+	report := ServingReport{Model: row.EndpointModel.String}
+	for _, preview := range placements.Upstream {
+		if preview.NodeID == nodeID && preview.Execution.TelemetryFormat() == "dsgb10" {
+			report.Slots, report.Context = dsgb10Capacity(preview.Environment["DSGB10_ENGINE_ARGS"])
+		}
+	}
+	return report, true, nil
+}
+
+// dsgb10Capacity reads the engine's session slots and context length from the
+// arguments the deployment starts it with. Slots default to the engine's 1;
+// an absent --max-ctx leaves the context unknown (0).
+func dsgb10Capacity(args string) (slots, context int32) {
+	slots = 1
+	fields := strings.Fields(args)
+	for i := 0; i+1 < len(fields); i++ {
+		value, err := strconv.ParseInt(fields[i+1], 10, 32)
+		if err != nil || value <= 0 {
+			continue
+		}
+		switch fields[i] {
+		case "--slots":
+			slots = int32(value)
+		case "--max-ctx":
+			context = int32(value)
+		}
+	}
+	return slots, context
+}
+
 // ListMonitoringTargets returns the desired-running healthy/degraded
 // deployments that carry a recorded endpoint, for the serving poller.
 func (s *Service) ListMonitoringTargets(ctx context.Context) ([]MonitorTarget, error) {

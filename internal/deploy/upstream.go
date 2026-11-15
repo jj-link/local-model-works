@@ -175,7 +175,7 @@ func frozenUpstreamSpec(row db.GetDeploymentRow, placement *Placement, runID str
 			Install: execution.Install, Start: execution.Start, Stop: execution.Stop, Status: execution.Status,
 			Containers: execution.Containers, AuxiliaryContainers: execution.AuxiliaryContainers,
 			EnvFile: execution.EnvFile, EnvTemplate: execution.EnvTemplate, EnvFormat: execution.EnvFormat,
-			LogFile: execution.LogFile, Approved: true,
+			LogFile: execution.LogFile, Approved: true, TelemetryFormat: execution.TelemetryFormat(),
 			Configuration: reviewed.Configuration,
 			ObserveOnly:   execution.CoordinatorRank != nil && *execution.CoordinatorRank != int(placement.Rank),
 		},

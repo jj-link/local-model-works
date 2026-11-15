@@ -209,6 +209,18 @@ message Telemetry {
   // Host uptime in whole seconds since boot.
   uint64 uptime_seconds = 6;
   repeated FilesystemTelemetry filesystems = 7;
+  // Serving statistics the coordinator's agent reads for sources without a
+  // metrics endpoint. A sample may revise an earlier 5-second window once a
+  // request that overlapped it completes.
+  repeated ServingTelemetrySample serving = 8;
+}
+
+message ServingTelemetrySample {
+  string deployment_id = 1;
+  // Window start, Unix seconds, a multiple of five.
+  int64 ts = 2;
+  // JSON of the controller's serving payload (telemetry.ServingPayload).
+  bytes payload = 3;
 }
 
 message CpuTelemetry {

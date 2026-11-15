@@ -84,6 +84,7 @@ type Server struct {
 
 	runs    *runs.Service
 	deploys *deploy.Service
+	serving *servingtelemetry.Service
 }
 
 // New assembles a Server: the core domain services, the first-party module
@@ -170,6 +171,7 @@ func New(d Deps) *Server {
 		commit:           d.Commit,
 		runs:             runsSvc,
 		deploys:          deploys,
+		serving:          servingPoll,
 	}
 	for _, ctor := range modules.Constructors {
 		m := ctor(env)

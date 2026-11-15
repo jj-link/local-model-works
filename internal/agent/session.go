@@ -191,11 +191,11 @@ func (a *Agent) sendHeartbeat(stream bidi) error {
 }
 
 // sendTelemetry enqueues one telemetry sample (the send loop serializes
-// writes).
+// writes), with the serving windows that changed since the last one.
 func (a *Agent) sendTelemetry(t hardware.Telemetry) {
-	a.send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_Telemetry{
-		Telemetry: toProtoTelemetry(t),
-	}})
+	message := toProtoTelemetry(t)
+	message.Serving = a.serving.drain()
+	a.send(&agentv1.AgentMessage{Body: &agentv1.AgentMessage_Telemetry{Telemetry: message}})
 }
 
 // probeInventory composes the full node report: host baseline, accelerators

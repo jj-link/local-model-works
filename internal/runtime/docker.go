@@ -225,28 +225,50 @@ func (r *dockerRuntime) PrepareHost(ctx context.Context, spec *ContainerSpec) er
 		return fmt.Errorf("host.prepare_helper_pull: %w", err)
 	}
 
-	name := spec.Name + "-host-prepare"
 	labels := make(map[string]string, len(spec.Labels)+1)
 	for key, value := range spec.Labels {
 		labels[key] = value
 	}
 	labels[LabelModule] = HostPreparationModule
+	return r.runHostHelper(ctx, spec.Name+"-host-prepare", helperImage, labels, script, "host.prepare")
+}
+
+// DropPageCache drops the host's clean page cache (sync, then 3 into
+// /proc/sys/vm/drop_caches) with the digest-pinned, privileged, network-less
+// helper host preparation uses. On GB10 CUDA allocates only free pages, so
+// cached model files left by downloads, verification or file serving shrink
+// what a starting model can allocate. Dirty and mapped pages stay.
+func (r *dockerRuntime) DropPageCache(ctx context.Context) error {
+	if _, err := r.InspectImage(ctx, downloads.HostPreparationImage, ""); err != nil {
+		if err := r.Pull(ctx, &PullSpec{Reference: downloads.HostPreparationImage}); err != nil {
+			return fmt.Errorf("host.drop_cache_helper_pull: %w", err)
+		}
+	}
+	labels := map[string]string{LabelManaged: "true", LabelModule: HostPreparationModule}
+	return r.runHostHelper(ctx, "lmw-drop-page-cache", downloads.HostPreparationImage, labels,
+		"set -eu\nsync\nprintf '3\\n' > /proc/sys/vm/drop_caches", "host.drop_cache")
+}
+
+// runHostHelper runs script once in a privileged, read-only, network-less
+// helper container named name and removes it. An earlier helper of that name
+// is replaced only when it carries the same ownership labels.
+func (r *dockerRuntime) runHostHelper(ctx context.Context, name, image string, labels map[string]string, script, code string) error {
 	if existing, inspectErr := r.cli.ContainerInspect(ctx, name); inspectErr == nil {
-		for _, key := range []string{LabelManaged, LabelDeployment, LabelRun, LabelRank, LabelRecipe} {
+		for _, key := range []string{LabelManaged, LabelModule, LabelDeployment, LabelRun, LabelRank, LabelRecipe} {
 			if existing.Config.Labels[key] != labels[key] {
-				return fmt.Errorf("host.prepare_identity_mismatch: existing helper %s is not owned by this run", name)
+				return fmt.Errorf("%s_identity_mismatch: existing helper %s is not owned by this run", code, name)
 			}
 		}
 		if removeErr := r.cli.ContainerRemove(ctx, existing.ID, container.RemoveOptions{Force: true}); removeErr != nil {
-			return fmt.Errorf("host.prepare_cleanup: %w", removeErr)
+			return fmt.Errorf("%s_cleanup: %w", code, removeErr)
 		}
 	} else if !errdefs.IsNotFound(inspectErr) {
-		return fmt.Errorf("host.prepare_inspect: %w", inspectErr)
+		return fmt.Errorf("%s_inspect: %w", code, inspectErr)
 	}
 
 	created, err := r.cli.ContainerCreate(
 		ctx,
-		&container.Config{Image: helperImage, Cmd: []string{"sh", "-ec", script}, Labels: labels},
+		&container.Config{Image: image, Cmd: []string{"sh", "-ec", script}, Labels: labels},
 		&container.HostConfig{
 			Privileged:     true,
 			ReadonlyRootfs: true,
@@ -258,14 +280,14 @@ func (r *dockerRuntime) PrepareHost(ctx context.Context, spec *ContainerSpec) er
 		name,
 	)
 	if err != nil {
-		return fmt.Errorf("host.prepare_create: %w", err)
+		return fmt.Errorf("%s_create: %w", code, err)
 	}
 	remove := func() {
 		_ = r.cli.ContainerRemove(ctx, created.ID, container.RemoveOptions{Force: true})
 	}
 	if err := r.cli.ContainerStart(ctx, created.ID, container.StartOptions{}); err != nil {
 		remove()
-		return fmt.Errorf("host.prepare_start: %w", err)
+		return fmt.Errorf("%s_start: %w", code, err)
 	}
 	statusCh, errCh := r.cli.ContainerWait(ctx, created.ID, container.WaitConditionNotRunning)
 	var statusCode int64
@@ -275,7 +297,7 @@ func (r *dockerRuntime) PrepareHost(ctx context.Context, spec *ContainerSpec) er
 		if waitErr == nil {
 			waitErr = fmt.Errorf("wait channel closed")
 		}
-		return fmt.Errorf("host.prepare_wait: %w", waitErr)
+		return fmt.Errorf("%s_wait: %w", code, waitErr)
 	case status := <-statusCh:
 		statusCode = status.StatusCode
 	}
@@ -285,7 +307,7 @@ func (r *dockerRuntime) PrepareHost(ctx context.Context, spec *ContainerSpec) er
 		if output == "" {
 			output = "helper exited without diagnostics"
 		}
-		return fmt.Errorf("host.prepare_failed: exit %d: %s", statusCode, output)
+		return fmt.Errorf("%s_failed: exit %d: %s", code, statusCode, output)
 	}
 	return nil
 }

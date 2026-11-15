@@ -81,6 +81,9 @@ type Agent struct {
 	// state updates, log chunks, placements, progress). The session send
 	// loop is the only stream writer.
 	sendQ chan *agentv1.AgentMessage
+
+	// serving reads statistics for sources without a metrics endpoint.
+	serving *servingCollector
 }
 
 // New builds an Agent. drv selects the accelerator driver (nil = NVIDIA).
@@ -101,6 +104,7 @@ func New(cfg config.Agent, version, commit string, rt runtime.Runtime, drv hardw
 		acquisitions:     map[string]*acquisitionAttempt{},
 	}
 	a.workloads = newWorkloads(a)
+	a.serving = newServingCollector(rt)
 	return a
 }
 
@@ -145,6 +149,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	} else {
 		defer ts.stop()
 	}
+	go a.serving.run(ctx)
 	backoff := time.Second
 	for {
 		if ctx.Err() != nil {

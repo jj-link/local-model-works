@@ -266,6 +266,51 @@ func (r *upstreamRuntime) PrepareHost(ctx context.Context, spec *ContainerSpec) 
 	return r.Runtime.PrepareHost(ctx, spec)
 }
 
+// PageCacheDropper drops the host's clean page cache before a model starts.
+type PageCacheDropper interface {
+	DropPageCache(ctx context.Context) error
+}
+
+// DropPageCache forwards to the container runtime's host helper; source-owned
+// installations start on the same host and need the same free memory.
+func (r *upstreamRuntime) DropPageCache(ctx context.Context) error {
+	dropper, ok := r.Runtime.(PageCacheDropper)
+	if !ok {
+		return fmt.Errorf("host.drop_cache_unsupported: the container runtime cannot drop the page cache")
+	}
+	return dropper.DropPageCache(ctx)
+}
+
+// ServingSource is a started coordinator installation whose serving
+// statistics the agent reads itself (UpstreamSpec.TelemetryFormat).
+type ServingSource struct {
+	DeploymentID string
+	Format       string
+	// Env is the installation's environment, from which the reader resolves
+	// the source's own paths exactly as its lifecycle script does.
+	Env []string
+}
+
+// ServingTelemetrySources lists started, not stopped or superseded,
+// coordinator installations that declare an agent-side statistics reader.
+func (r *upstreamRuntime) ServingTelemetrySources() []ServingSource {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []ServingSource
+	for _, rec := range r.records {
+		u := rec.Spec.Upstream
+		if rec.Removed || rec.Superseded || rec.Stopped || u == nil || u.ObserveOnly || u.TelemetryFormat == "" ||
+			rec.Job == nil || rec.Job.Operation != "start" {
+			continue
+		}
+		out = append(out, ServingSource{
+			DeploymentID: rec.Spec.Labels[LabelDeployment], Format: u.TelemetryFormat,
+			Env: append([]string(nil), rec.Spec.Env...),
+		})
+	}
+	return out
+}
+
 func (r *upstreamRuntime) record(id string) *upstreamRecord {
 	if rec := r.records[id]; rec != nil && !rec.Removed {
 		return rec

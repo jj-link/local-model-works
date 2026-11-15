@@ -64,13 +64,15 @@ workloads:
       stop: ["./engine/server/service.sh", "stop"]
       status: ["./engine/server/service.sh", "status"]
       containers: []
+      telemetry:
+        format: dsgb10
     env:
       FLEET: "${setting.fleet_file}"
       DSGB10_PROD: "1"
       DSGB10_PORT: "8888"
       DSGB10_ADDR: "127.0.0.1 ${node.address}"
-      DSGB10_FRONT_ARGS: "--tokenizer ${setting.tokenizer} --encoding 1017 --model-name deepseek-v4.1-flash"
-      DSGB10_ENGINE_ARGS: "--max-ctx 1048576 --slots 16 --big-slots 4 --setenv DSGB10_BUDGET=1 --setenv DSGB10_OEA=4,12,9 --setenv DSGB10_DRAFT1=6 --setenv DSGB10_WIDE=64 --setenv DSGB10_WIDE_COST=24,2.2,57,1.1 --draft-head4 --draft-markov8 --setenv DSGB10_HEAD4_C1=1 --setenv DSGB10_CF_MLP=${setting.cf_mlp} --setenv DSGB10_CF_ALPHA=1.0 --setenv DSGB10_CERT=1 --setenv DSGB10_RING_DIRECT=2"
+      DSGB10_FRONT_ARGS: "--tokenizer ${setting.tokenizer} --encoding 1017 --model-name deepseek-v4.1-flash --max-tokens 65536"
+      DSGB10_ENGINE_ARGS: "--max-ctx 524288 --slots 12 --slice 0 --setenv DSGB10_BUDGET=1 --setenv DSGB10_OEA=4,12,9 --setenv DSGB10_DRAFT1=6 --setenv DSGB10_WIDE=64 --setenv DSGB10_WIDE_COST=24,2.2,57,1.1 --draft-head4 --draft-markov8 --setenv DSGB10_HEAD4_C1=1 --setenv DSGB10_CF_MLP=${setting.cf_mlp} --setenv DSGB10_CF_ALPHA=1.0 --setenv DSGB10_CERT=1 --setenv DSGB10_RING_DIRECT=2"
     permissions: [host.upstream-exec]
     ports:
       - container: 8888

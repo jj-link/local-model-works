@@ -253,6 +253,24 @@ type UpstreamExecution struct {
 	EnvFormat           string              `json:"envFormat,omitempty"`
 	LogFile             string              `json:"logFile,omitempty"`
 	Configuration       []sourceconfig.File `json:"configuration,omitempty"`
+	// Telemetry names how the coordinator's agent reads serving statistics
+	// when the source exposes no metrics endpoint the controller can probe.
+	Telemetry *UpstreamTelemetry `json:"telemetry,omitempty"`
+}
+
+// UpstreamTelemetry selects an agent-side serving statistics reader.
+type UpstreamTelemetry struct {
+	// Format is the source's statistics format. "dsgb10": the DSGB10 engine's
+	// rank 0 log and dsfront's admin socket under the service directory.
+	Format string `json:"format"`
+}
+
+// TelemetryFormat is the agent-side statistics reader, or "" for none.
+func (u *UpstreamExecution) TelemetryFormat() string {
+	if u.Telemetry == nil {
+		return ""
+	}
+	return u.Telemetry.Format
 }
 
 // PlacementHolder reports whether rank only holds placement and leases for its
@@ -276,7 +294,7 @@ func (u *UpstreamExecution) RestrictToRankRole(rank int) {
 	if u.CoordinatorRank == nil || *u.CoordinatorRank == rank {
 		return
 	}
-	u.Status = nil
+	u.Status, u.Telemetry = nil, nil
 	if len(u.Containers) == 0 {
 		u.Install, u.Configuration = nil, nil
 	}

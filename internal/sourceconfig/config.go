@@ -126,6 +126,12 @@ func Validate(files []File) error {
 				if edit.Flag != "" {
 					return fmt.Errorf("configuration flag requires flag format")
 				}
+			case "literal":
+				// A reviewed fixed replacement: the recipe's own bytes, never an
+				// operator value, so only a template binds it.
+				if edit.Template == "" || edit.Flag != "" {
+					return fmt.Errorf("configuration literal requires a template without a flag: %s", file.Path)
+				}
 			case "shell-word":
 				if (edit.Variable == "" && edit.Command == "") || edit.Flag != "" {
 					return fmt.Errorf("configuration shell-word requires a variable or command without a flag")
@@ -379,6 +385,12 @@ func Resolve(files []File, values map[string]any, render func(string) (string, e
 			switch edit.Format {
 			case "shell", "shell-reparse", "shell-heredoc", "shell-quoted-heredoc", "shell-double-quoted", "shell-compose":
 				replacement, err = scalar(value, edit.Format)
+			case "literal":
+				text, ok := value.(string)
+				if !ok {
+					err = fmt.Errorf("configuration literal requires a string")
+				}
+				replacement = text
 			case "json-compose":
 				text, ok := value.(string)
 				if !ok || len(text) > MaxReplacementBytes || strings.ContainsRune(text, 0) || !utf8.ValidString(text) {

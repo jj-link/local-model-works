@@ -130,7 +130,9 @@ func TestDSGB10FourSparkPlanAndHealth(t *testing.T) {
 	for _, preview := range plan.Upstream {
 		execution := preview.Execution
 		if preview.Rank == 0 {
-			if preview.NodeID != "spark4" || len(execution.Status) != 2 || len(execution.Install) != 3 || len(preview.Configuration) != 1 ||
+			// service.sh's key removal, dsfront's two counter files and the engine's pause rule.
+			if preview.NodeID != "spark4" || len(execution.Status) != 2 || len(execution.Install) != 3 || len(preview.Configuration) != 4 ||
+				execution.TelemetryFormat() != "dsgb10" ||
 				preview.Environment["DSGB10_ADDR"] != "127.0.0.1 100.64.0.4" || preview.Environment["FLEET"] != "/home/jjlink/fleet.conf" ||
 				preview.Environment["DSGB10_PORT"] != "8888" || preview.Environment["DSGB10_PROD"] != "1" {
 				t.Fatalf("coordinator preview: %+v", preview)
@@ -165,12 +167,12 @@ func TestDSGB10FourSparkPlanAndHealth(t *testing.T) {
 		h.svc.OnCommandResult(ctx, &agentv1.CommandResult{CommandId: command.GetCommandId(), Ok: true})
 	}
 	head := specs["spark4"].Upstream
-	if head == nil || head.ObserveOnly || len(head.Status) == 0 || len(head.Containers) != 0 || len(head.Configuration) != 1 {
+	if head == nil || head.ObserveOnly || len(head.Status) == 0 || len(head.Containers) != 0 || len(head.Configuration) != 4 || head.TelemetryFormat != "dsgb10" {
 		t.Fatalf("head spec: %+v", head)
 	}
 	for _, spark := range dsgb10Sparks[1:] {
 		holder := specs[spark.node].Upstream
-		if holder == nil || !holder.ObserveOnly || len(holder.Status) != 0 || len(holder.Install) != 0 || len(holder.Configuration) != 0 || len(holder.Containers) != 0 {
+		if holder == nil || !holder.ObserveOnly || len(holder.Status) != 0 || len(holder.Install) != 0 || len(holder.Configuration) != 0 || len(holder.Containers) != 0 || holder.TelemetryFormat != "" {
 			t.Fatalf("%s spec must be a placement holder: %+v", spark.node, holder)
 		}
 	}

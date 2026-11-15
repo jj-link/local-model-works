@@ -30,6 +30,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/deploy"
 	"github.com/jj-link/local-model-works/internal/nodes"
 	"github.com/jj-link/local-model-works/internal/runs"
+	"github.com/jj-link/local-model-works/internal/servingtelemetry"
 	"github.com/jj-link/local-model-works/internal/telemetry"
 	agentv1 "github.com/jj-link/local-model-works/proto/agent/v1"
 	agentv1connect "github.com/jj-link/local-model-works/proto/agent/v1/agentv1connect"
@@ -399,6 +400,15 @@ func (s *Server) Session(ctx context.Context, stream *connect.BidiStream[agentv1
 		case *agentv1.AgentMessage_Telemetry:
 			payload := telemetry.NodePayloadFromProto(body.Telemetry)
 			_ = s.telemetry.IngestNode(ctx, nodeID, body.Telemetry.GetAt().AsTime(), payload)
+			if serving := body.Telemetry.GetServing(); len(serving) > 0 {
+				samples := make([]servingtelemetry.AgentSample, 0, len(serving))
+				for _, sample := range serving {
+					samples = append(samples, servingtelemetry.AgentSample{
+						DeploymentID: sample.GetDeploymentId(), TS: sample.GetTs(), Payload: sample.GetPayload(),
+					})
+				}
+				_ = s.serving.IngestAgent(ctx, nodeID, samples, time.Now())
+			}
 		case *agentv1.AgentMessage_CommandResult:
 			if s.env.Downloads.OnResult(ctx, nodeID, body.CommandResult) {
 				continue

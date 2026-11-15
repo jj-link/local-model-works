@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,10 +18,16 @@ import (
 
 type fakeSource struct {
 	deps []deploy.MonitorTarget
+	// hosts maps a deployment to the node allowed to report its statistics.
+	hosts map[string]string
 }
 
 func (f *fakeSource) ListMonitoringTargets(context.Context) ([]deploy.MonitorTarget, error) {
 	return f.deps, nil
+}
+
+func (f *fakeSource) ServingReporter(_ context.Context, deploymentID, nodeID string) (deploy.ServingReport, bool, error) {
+	return deploy.ServingReport{Model: "persisted-model", Slots: 12, Context: 524288}, f.hosts[deploymentID] == nodeID, nil
 }
 
 func openServingStore(t *testing.T) (*telemetry.Service, *sql.DB, *db.Queries) {
@@ -121,5 +128,58 @@ func TestCollectMinuteAggregationAndBatching(t *testing.T) {
 	}
 	if *latest["dep-a"].Payload.GenerationTPS != 30 {
 		t.Fatalf("latest dep-a gen=%v want 30", *latest["dep-a"].Payload.GenerationTPS)
+	}
+}
+
+// An agent-read window is stored only from the deployment's own node, and it
+// keeps the poller from overwriting that deployment's windows with a probe.
+func TestIngestAgentAcceptsOnlyTheHostingNodeAndPausesProbing(t *testing.T) {
+	ctx := context.Background()
+	var probed atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		probed.Store(true)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	tel, database, _ := openServingStore(t)
+	createDeploymentRow(t, database, "dep")
+	source := &fakeSource{
+		deps:  []deploy.MonitorTarget{{ID: "dep", DesiredState: "running", ObservedState: "healthy", Endpoint: deploy.Endpoint{Host: "127.0.0.1", Port: int32(portOf(srv.URL))}}},
+		hosts: map[string]string{"dep": "head"},
+	}
+	svc := New(source, tel, srv.Client())
+	now := time.Unix(1_800_000_000, 0)
+	// The agent's slot count and context are stale (an earlier engine layout);
+	// the deployment's configured values replace them.
+	sample := AgentSample{DeploymentID: "dep", TS: now.Unix() - 5, Payload: []byte(`{"available":true,"backend":"dsgb10","generation_tps":42,"slots_total":16,"context_length":1048576}`)}
+
+	if err := svc.IngestAgent(ctx, "worker", []AgentSample{sample}, now); err == nil {
+		t.Fatal("a node the deployment does not run on was accepted")
+	}
+	if latest, _ := tel.LatestServing(ctx); len(latest) != 0 {
+		t.Fatalf("rejected sample stored: %v", latest)
+	}
+	if err := svc.IngestAgent(ctx, "head", []AgentSample{sample}, now); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := tel.LatestServing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := latest["dep"].Payload
+	if got.GenerationTPS == nil || *got.GenerationTPS != 42 || got.ModelID != "persisted-model" || got.SlotsTotal != 12 || got.ContextLength != 524288 {
+		t.Fatalf("stored payload = %+v", got)
+	}
+	if err := svc.Collect(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if probed.Load() {
+		t.Fatal("poller probed a deployment its agent reports")
+	}
+	if err := svc.Collect(ctx, now.Add(AgentReportTTL+time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if !probed.Load() {
+		t.Fatal("poller never resumed after the agent stopped reporting")
 	}
 }

@@ -73,6 +73,9 @@ type UpstreamSpec struct {
 	LogFile             string                      `json:"logFile,omitempty"`
 	Approved            bool                        `json:"approved"`
 	Configuration       []sourceconfig.ResolvedFile `json:"configuration,omitempty"`
+	// TelemetryFormat selects the agent's serving statistics reader on the
+	// coordinator ("dsgb10"); empty when the controller probes the endpoint.
+	TelemetryFormat string `json:"telemetryFormat,omitempty"`
 }
 
 // ContainerSpec is the typed, JSON-stable workload description sent to an

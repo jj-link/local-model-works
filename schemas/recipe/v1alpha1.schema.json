@@ -179,7 +179,15 @@
         "envFile": { "$ref": "#/$defs/upstreamPath" },
         "envTemplate": { "$ref": "#/$defs/upstreamPath" },
         "envFormat": { "type": "string", "enum": ["shell", "literal"] },
-        "logFile": { "$ref": "#/$defs/upstreamPath" }
+        "logFile": { "$ref": "#/$defs/upstreamPath" },
+        "telemetry": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["format"],
+          "properties": {
+            "format": { "type": "string", "enum": ["dsgb10"], "description": "Agent-side serving statistics reader for sources without a metrics endpoint. dsgb10: the DSGB10 engine's rank 0 log and dsfront's admin socket under the service directory (DSGB10_HOME, else the fleet file's SERVICE_DIR)." }
+          }
+        }
       },
       "dependentRequired": { "envTemplate": ["envFile"], "envFile": ["envFormat"], "envFormat": ["envFile"] }
     },
@@ -208,7 +216,7 @@
         "indirect": { "type": "boolean" },
         "prefix": { "type": "string", "maxLength": 1048576 },
         "suffix": { "type": "string", "maxLength": 1048576 },
-        "format": { "type": "string", "enum": ["shell", "shell-word", "shell-reparse", "shell-heredoc", "shell-quoted-heredoc", "shell-double-quoted", "shell-compose", "json-compose", "flag", "flag-compose", "argv", "argv-heredoc", "argv-quoted-heredoc"] },
+        "format": { "type": "string", "enum": ["shell", "shell-word", "shell-reparse", "shell-heredoc", "shell-quoted-heredoc", "shell-double-quoted", "shell-compose", "json-compose", "flag", "flag-compose", "argv", "argv-heredoc", "argv-quoted-heredoc", "literal"], "description": "literal: the rendered template replaces the range byte for byte, for a reviewed fixed source change." },
         "flag": { "type": "string", "pattern": "^--?[A-Za-z0-9][A-Za-z0-9_-]*$" }
       },
       "allOf": [
@@ -225,6 +233,10 @@
         ,{
           "if": { "required": ["command"] },
           "then": { "properties": { "prefix": false, "suffix": false, "indirect": false } }
+        }
+        ,{
+          "if": { "properties": { "format": { "const": "literal" } } },
+          "then": { "required": ["template"] }
         }
       ]
     },
