@@ -109,8 +109,9 @@ func TestDSGB10PinnedCompiler(t *testing.T) {
 		t.Fatalf("telemetry format = %q, want dsgb10", upstream.TelemetryFormat())
 	}
 	// The reviewed edits remove upstream's key-file requirement, add the
-	// front-end's live token counter, cancel abandoned non-streaming requests
-	// and make an ending request pause its batch, and nothing else.
+	// front-end's live token counter, cancel abandoned non-streaming requests,
+	// keep only the newest images of a request and make an ending request
+	// pause its batch, and nothing else.
 	if len(upstream.Configuration) != 4 || upstream.Configuration[0].Path != "engine/server/service.sh" ||
 		upstream.Configuration[1].Path != dsgb10GateSource || upstream.Configuration[2].Path != dsgb10ServerSource ||
 		upstream.Configuration[3].Path != dsgb10ServeSource {
@@ -160,6 +161,8 @@ func TestDSGB10PinnedCompiler(t *testing.T) {
 			"dsgb10:requests_running {}\\n\",\n        crate::gate::tokens_per_second(),\n        app.gate.in_flight()",
 			"}\n\nasync fn health(",
 			dsgb10ReviewedNonStreaming,
+			"}\n\n" + dsgb10KeepNewestImages + "pub fn prepare(",
+			"neutralize_image_placeholder);\n" + dsgb10KeepNewestImagesCall + "\n    // tools",
 		},
 	} {
 		original, err := dsgb10Fixture(upstream.Configuration[i].Path)
@@ -221,6 +224,7 @@ func TestDSGB10RejectsChangedLifecycle(t *testing.T) {
 		"token stream renamed":      {"frontend/src/server.rs", "EngineEvent::Tokens(t) => {\n", "EngineEvent::Tokens(tokens) => {\n"},
 		"gate status reworded":      {"frontend/src/gate.rs", `refused {}",`, `rejected {}",`},
 		"batch pause rule changed":  {"engine/server/serve.cpp", `(ends || admissible())`, `(admissible() || ends)`},
+		"image anchor moved":        {"frontend/src/server.rs", "    messages.iter_mut().for_each(crate::encoding::neutralize_image_placeholder);\n", "    messages.iter_mut().for_each(encoding::neutralize_image_placeholder);\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			source := dsgb10Source(t)
