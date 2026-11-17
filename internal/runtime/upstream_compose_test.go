@@ -88,10 +88,6 @@ func TestGLM53ComposeEnvironmentMatchesFleet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings, err := manifest.EffectiveSettings(map[string]any{"gr8_cache": "/home/jjlink/gr8/cache", "gr8_home": "/home/jjlink/gr8/home"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	template, err := os.ReadFile(filepath.Join(fixture, ".env.example"))
 	if err != nil {
 		t.Fatal(err)
@@ -100,51 +96,72 @@ func TestGLM53ComposeEnvironmentMatchesFleet(t *testing.T) {
 	for rank, address := range []string{"10.10.0.14", "10.10.0.11", "10.10.0.12", "10.10.0.13"} {
 		nodes[rank] = recipe.RenderNode{NodeID: "spark" + address, FabricNodeAddr: address}
 	}
-	want := composeDotenv(t, glm53WorkingEnv)
-	var first []byte
-	for rank := range 4 {
-		workload := manifest.Workloads[0]
-		renderContext := recipe.RenderContext{NodeRank: rank, FabricNodeAddr: nodes[rank].FabricNodeAddr, Settings: settings, Nodes: nodes}
-		spec := &ContainerSpec{Upstream: &UpstreamSpec{EnvFile: workload.Upstream.EnvFile, EnvTemplate: workload.Upstream.EnvTemplate, EnvFormat: workload.Upstream.EnvFormat}}
-		for key, value := range workload.Env {
-			name := strings.TrimSuffix(strings.TrimPrefix(value, recipe.TemplSetting), "}")
-			if parameter := manifest.ParameterByName(name); strings.HasPrefix(value, recipe.TemplSetting) && parameter != nil && parameter.Optional && settings[name] == nil {
-				continue // unset optional settings keep the template's line
-			}
-			rendered, err := manifest.Render(value, renderContext)
-			if err != nil {
-				t.Fatal(err)
-			}
-			spec.Env = append(spec.Env, key+"="+rendered)
+	for _, tc := range []struct {
+		name     string
+		settings map[string]any
+		added    map[string]string
+	}{
+		{name: "defaults"},
+		// MAX_MODEL_LEN is not in .env.example: a set value is appended for gr8's launcher.
+		{name: "max_model_len", settings: map[string]any{"max_model_len": 262144}, added: map[string]string{"MAX_MODEL_LEN": "262144"}},
+	} {
+		supplied := map[string]any{"gr8_cache": "/home/jjlink/gr8/cache", "gr8_home": "/home/jjlink/gr8/home"}
+		for key, value := range tc.settings {
+			supplied[key] = value
 		}
-		slices.Sort(spec.Env)
-		working := t.TempDir()
-		if err := os.WriteFile(filepath.Join(working, ".env.example"), template, 0600); err != nil {
-			t.Fatal(err)
-		}
-		if err := configureUpstreamEnv(spec, working, filepath.Join(t.TempDir(), "env-state.json")); err != nil {
-			t.Fatal(err)
-		}
-		rendered, err := os.ReadFile(filepath.Join(working, ".env"))
+		settings, err := manifest.EffectiveSettings(supplied)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if first == nil {
-			first = rendered
-		} else if string(rendered) != string(first) {
-			t.Fatalf("rank %d .env differs from rank 0's; every Spark must read the same file", rank)
+		want := composeDotenv(t, glm53WorkingEnv)
+		for key, value := range tc.added {
+			want[key] = value
 		}
-		got := composeDotenv(t, string(rendered))
-		if value, set := got["KV_STORE"]; !set || value != "" {
-			t.Fatalf("KV_STORE = %q (set %v), want empty: gr8 reads an empty option as unset", value, set)
-		}
-		for key, value := range got {
-			if value == "" {
-				delete(got, key)
+		var first []byte
+		for rank := range 4 {
+			workload := manifest.Workloads[0]
+			renderContext := recipe.RenderContext{NodeRank: rank, FabricNodeAddr: nodes[rank].FabricNodeAddr, Settings: settings, Nodes: nodes}
+			spec := &ContainerSpec{Upstream: &UpstreamSpec{EnvFile: workload.Upstream.EnvFile, EnvTemplate: workload.Upstream.EnvTemplate, EnvFormat: workload.Upstream.EnvFormat}}
+			for key, value := range workload.Env {
+				name := strings.TrimSuffix(strings.TrimPrefix(value, recipe.TemplSetting), "}")
+				if parameter := manifest.ParameterByName(name); strings.HasPrefix(value, recipe.TemplSetting) && parameter != nil && parameter.Optional && settings[name] == nil {
+					continue // unset optional settings keep the template's line
+				}
+				rendered, err := manifest.Render(value, renderContext)
+				if err != nil {
+					t.Fatal(err)
+				}
+				spec.Env = append(spec.Env, key+"="+rendered)
 			}
-		}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("rank %d .env as Compose reads it:\n%v\nwant:\n%v", rank, got, want)
+			slices.Sort(spec.Env)
+			working := t.TempDir()
+			if err := os.WriteFile(filepath.Join(working, ".env.example"), template, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := configureUpstreamEnv(spec, working, filepath.Join(t.TempDir(), "env-state.json")); err != nil {
+				t.Fatal(err)
+			}
+			rendered, err := os.ReadFile(filepath.Join(working, ".env"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if first == nil {
+				first = rendered
+			} else if string(rendered) != string(first) {
+				t.Fatalf("%s: rank %d .env differs from rank 0's; every Spark must read the same file", tc.name, rank)
+			}
+			got := composeDotenv(t, string(rendered))
+			if value, set := got["KV_STORE"]; !set || value != "" {
+				t.Fatalf("%s: KV_STORE = %q (set %v), want empty: gr8 reads an empty option as unset", tc.name, value, set)
+			}
+			for key, value := range got {
+				if value == "" {
+					delete(got, key)
+				}
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("%s: rank %d .env as Compose reads it:\n%v\nwant:\n%v", tc.name, rank, got, want)
+			}
 		}
 	}
 }

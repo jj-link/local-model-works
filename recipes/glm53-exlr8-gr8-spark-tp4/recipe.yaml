@@ -2,7 +2,7 @@ apiVersion: localmodelworks/v1alpha1
 kind: Recipe
 metadata:
   name: glm53-exlr8-gr8-spark-tp4
-  version: 1.0.0
+  version: 1.1.0
   model: GLM-5.3
   engine: gr8
   description: >-
@@ -53,6 +53,14 @@ parameters:
     label: GR8 Home
     group: Memory and caches
     description: Host directory each Spark binds as /var/lib/gr8/home for gr8's logs and state (out/supervisor.log), at the same absolute path on all four (for example /home/jjlink/gr8/home), owned by uid 1000. The value is not expanded, so ~ is not supported.
+  - name: max_model_len
+    type: int
+    optional: true
+    min: 4096
+    max: 1048576
+    label: Max Model Len
+    group: Capacity
+    description: gr8 MAX_MODEL_LEN, the longest single request (prompt + max_tokens) the API accepts. The shared KV pool (CAP) is unchanged, so a lower value keeps one session from reserving the whole pool. Unset keeps gr8's default, CAP less the guard rows (485,362 with KV_FORMAT=fp8, 513,522 with int4).
 workloads:
   - ranks: [0, 1, 2, 3]
     upstream:
@@ -74,6 +82,7 @@ workloads:
       KV_STORE: ""
       GR8_STOP_GRACE: "150s"
       GR8_IMAGE: "ghcr.io/kindlingai/gr8:v1.0.1"
+      MAX_MODEL_LEN: "${setting.max_model_len}"
     permissions: [host.upstream-exec]
     ports:
       - container: 8888

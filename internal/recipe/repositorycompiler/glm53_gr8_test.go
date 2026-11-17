@@ -101,6 +101,7 @@ func TestGLM53GR8PinnedCompiler(t *testing.T) {
 		"VARIANT":        "${setting.variant}",
 		"KV_FORMAT":      "${setting.kv_format}",
 		"HF_TOKEN":       "${setting.hf_token}",
+		"MAX_MODEL_LEN":  "${setting.max_model_len}",
 	}
 	if !reflect.DeepEqual(workload.Env, wantEnv) {
 		t.Fatalf("environment bindings = %v, want %v", workload.Env, wantEnv)
@@ -122,7 +123,10 @@ func TestGLM53GR8PinnedCompiler(t *testing.T) {
 	if p := manifest.ParameterByName("hf_token"); !p.Sensitive {
 		t.Fatal("HF_TOKEN must be sensitive")
 	}
-	if len(manifest.Parameters) != 6 {
+	if p := manifest.ParameterByName("max_model_len"); p == nil || !p.Optional || p.Default != nil || p.Type != "int" {
+		t.Fatalf("max_model_len must be an optional int setting that keeps gr8's default: %+v", p)
+	}
+	if len(manifest.Parameters) != 7 {
 		t.Fatalf("unexpected settings: %+v", manifest.Parameters)
 	}
 	// The cache paths are bind-mount sources: never relative, ~ or named volumes.
