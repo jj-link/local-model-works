@@ -53,6 +53,13 @@ func compileDSGB10(t *testing.T) []byte {
 
 func newDSGB10Harness(t *testing.T, features ...string) *harness {
 	t.Helper()
+	return newFourSparkHarness(t, "recipe-dsgb10", compileDSGB10(t), features...)
+}
+
+// newFourSparkHarness enrolls dsgb10Sparks on the ok spark-switch roce
+// fabric and seeds one compiled recipe.
+func newFourSparkHarness(t *testing.T, digest string, manifest []byte, features ...string) *harness {
+	t.Helper()
 	h := newHarness(t)
 	ctx := context.Background()
 	var members []string
@@ -84,7 +91,7 @@ func newDSGB10Harness(t *testing.T, features ...string) *harness {
 	if err := h.q.UpdateFabricState(ctx, db.UpdateFabricStateParams{State: "ok", Diagnostics: "[]", ID: "fabric-switch"}); err != nil {
 		t.Fatal(err)
 	}
-	h.seedRecipe(t, "recipe-dsgb10", string(compileDSGB10(t)))
+	h.seedRecipe(t, digest, string(manifest))
 	return h
 }
 

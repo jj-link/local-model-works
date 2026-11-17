@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
@@ -214,8 +215,8 @@ func semanticDiagnostics(m *Manifest) []Diagnostic {
 			add("recipe.param-duplicate", "duplicate parameter name", px+".name")
 		}
 		paramNames[p.Name] = true
-		if p.Format != "" && (p.Format != "argv" || p.Type != "string") {
-			add("recipe.param-format", "argv format requires a string parameter", px+".format")
+		if p.Format != "" && ((p.Format != "argv" && p.Format != "path") || p.Type != "string") {
+			add("recipe.param-format", "argv and path formats require a string parameter", px+".format")
 		}
 		if len(p.ForbiddenArgs) != 0 && p.Format != "argv" {
 			add("recipe.param-forbidden-args", "forbiddenArgs requires argv format", px+".forbiddenArgs")
@@ -496,6 +497,9 @@ func checkParamValue(p Parameter, val any) string {
 		if p.MaxLength != nil && len(s) > *p.MaxLength {
 			return fmt.Sprintf("parameter %q longer than maxLength", p.Name)
 		}
+		if p.Format == "path" && !absoluteHostPath(s) {
+			return fmt.Sprintf("parameter %q expects an absolute host path without ., .., ~, $, whitespace or : (it is not expanded)", p.Name)
+		}
 	case "enum":
 		for _, e := range p.Enum {
 			if fmt.Sprintf("%v", e) == fmt.Sprintf("%v", val) {
@@ -505,6 +509,17 @@ func checkParamValue(p Parameter, val any) string {
 		return fmt.Sprintf("parameter %q not in enum", p.Name)
 	}
 	return ""
+}
+
+// absoluteHostPath accepts a clean absolute path that every consumer (shell,
+// Compose interpolation, bind-mount syntax) reads verbatim.
+func absoluteHostPath(s string) bool {
+	if !strings.HasPrefix(s, "/") || path.Clean(s) != s {
+		return false
+	}
+	return strings.IndexFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || r == '$' || r == '~' || r == ':' || r == '\\'
+	}) < 0
 }
 
 func asNumber(v any) (float64, bool) {

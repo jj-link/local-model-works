@@ -1,0 +1,87 @@
+apiVersion: localmodelworks/v1alpha1
+kind: Recipe
+metadata:
+  name: glm53-exlr8-gr8-spark-tp4
+  version: 1.0.0
+  model: GLM-5.3
+  engine: gr8
+  description: >-
+    Runs kindlingai's pinned compose.yaml, unchanged, on all four 128 GB GB10
+    Sparks at TP=4: every Spark runs docker compose up -d --pull never with
+    the same .env, and rank 0 (the first PEERS address) serves the OpenAI API
+    and /health on port 8888. The ranks find each other through PEERS, the
+    selected roce fabric's addresses in placement order; there is no SSH
+    between them. The deployment uses all four Sparks exclusively: nothing
+    else can run on them. It never downloads: the gr8 v1.0.1 image must
+    already be on every Spark (Compose never pulls it), and the model parts,
+    the DFlash2 drafter, the generation cache and the compact TP=4 copies must
+    already be in the GR8_CACHE host directory each Spark binds; LMW creates
+    no volume. The release and drafter are pinned to the Hugging Face commits
+    those caches hold. The SSD KV store is off. Stop runs docker compose down
+    on every Spark and waits up to GR8_STOP_GRACE (150 s) for gr8's orderly
+    quit. The DFlash2 drafter is licensed CC BY-NC-ND 4.0: non-commercial use
+    only.
+  # Recipe repository: MIT ("gr8 engine contributors"). Engine gr8 v1.0.1 (6333c78a4ab4cfedc706793d689f54858c576d84): MIT.
+  # Weights kindlingai/glm-5.3-exlr8-k2-k3-k4: GLM-5.3 License. Drafter incoai/GLM-5.3-DFlash2: CC BY-NC-ND 4.0 (non-commercial).
+  license: MIT
+  source:
+    url: https://github.com/kindlingai/glm-5.3-exlr8-4x-spark
+    revision: "e5a193b54eeba9facacbf2467fe11fd8b1d8fcf1"
+    path: .
+compatibility:
+  nodeCount: 4
+  accelerator:
+    vendor: nvidia
+    architectures:
+      - sm_121
+    count: 1
+  fabric:
+    transport: roce
+artifacts: []
+parameters:
+  - name: gr8_cache
+    type: string
+    format: path
+    minLength: 1
+    label: GR8 Cache
+    group: Memory and caches
+    description: Host directory each Spark binds as /var/lib/gr8/cache, at the same absolute path on all four (for example /home/jjlink/gr8/cache). It must already hold that rank's model part, the drafter, gen-cache and compact-tp4, owned by uid 1000; gr8 fetches any part it lacks. The value is not expanded, so ~ is not supported.
+  - name: gr8_home
+    type: string
+    format: path
+    minLength: 1
+    label: GR8 Home
+    group: Memory and caches
+    description: Host directory each Spark binds as /var/lib/gr8/home for gr8's logs and state (out/supervisor.log), at the same absolute path on all four (for example /home/jjlink/gr8/home), owned by uid 1000. The value is not expanded, so ~ is not supported.
+workloads:
+  - ranks: [0, 1, 2, 3]
+    upstream:
+      start: ["docker", "compose", "up", "-d", "--pull", "never"]
+      stop: ["docker", "compose", "down"]
+      containers: [glm53-4x-spark]
+      envFile: .env
+      envTemplate: .env.example
+      envFormat: shell
+      stopTimeoutSeconds: 180
+    env:
+      GR8_MODEL: glm53
+      MODEL: "https://huggingface.co/kindlingai/glm-5.3-exlr8-k2-k3-k4@a36ae4680871ffa6412061d5daf66c4d4ad5802c"
+      DRAFTER: "https://huggingface.co/incoai/GLM-5.3-DFlash2@425aa615ce320caac34400208b30808c8f14f76c"
+      PEERS: "${cluster.node.0.fabric.node_addr},${cluster.node.1.fabric.node_addr},${cluster.node.2.fabric.node_addr},${cluster.node.3.fabric.node_addr}"
+      PORT: "8888"
+      GR8_CACHE: "${setting.gr8_cache}"
+      GR8_HOME: "${setting.gr8_home}"
+      KV_STORE: ""
+      GR8_STOP_GRACE: "150s"
+      GR8_IMAGE: "ghcr.io/kindlingai/gr8:v1.0.1"
+    permissions: [host.upstream-exec]
+    ports:
+      - container: 8888
+        host: 8888
+        protocol: tcp
+    readiness:
+      httpGet:
+        method: GET
+        path: /health
+        port: 8888
+      timeoutSeconds: 5

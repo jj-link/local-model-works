@@ -268,6 +268,44 @@ func TestRecipeUpdateReconstructsStatusObservedRoles(t *testing.T) {
 	}
 }
 
+func TestRecipeUpdateReconstructsStopTimeout(t *testing.T) {
+	manifest := &recipe.Manifest{}
+	manifest.Metadata.Source = &recipe.Source{URL: "https://example.invalid/source.git", Revision: strings.Repeat("a", 40), Path: "."}
+	manifest.Compatibility.NodeCount = 1
+	manifest.Workloads = []recipe.Workload{{Permissions: []string{"host.upstream-exec"}, Upstream: &recipe.UpstreamExecution{
+		Start: []string{"docker", "compose", "up", "-d", "--pull", "never"}, Stop: []string{"docker", "compose", "down"},
+		Containers: []string{"authored"}, StopTimeoutSeconds: 180,
+	}}}
+	doc, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packed, err := recipe.PackManifest(doc, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := func(seconds int) recipe.InstallationUpdateSpec {
+		upstream := manifest.Workloads[0].Upstream
+		spec := runtime.ContainerSpec{Name: "installation-0", Labels: runtime.ManagedLabels("deployment", "run", packed.ManifestDigest, "1", 0, "serving"), Upstream: &runtime.UpstreamSpec{
+			SourceURL: manifest.Metadata.Source.URL, Revision: manifest.Metadata.Source.Revision, SourcePath: ".", Approved: true,
+			Start: upstream.Start, Stop: upstream.Stop, Containers: upstream.Containers, StopTimeoutSeconds: seconds,
+		}}
+		raw, err := json.Marshal(spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return recipe.InstallationUpdateSpec{Spec: raw, Workload: 0, Rank: 0}
+	}
+	if _, err := validateInstallationUpdate(manifest, packed.ManifestDigest, []recipe.InstallationUpdateSpec{input(180)}); err != nil {
+		t.Fatalf("reviewed stop timeout not reconstructed: %v", err)
+	}
+	for _, seconds := range []int{0, 15, 600} {
+		if _, err := validateInstallationUpdate(manifest, packed.ManifestDigest, []recipe.InstallationUpdateSpec{input(seconds)}); err == nil {
+			t.Fatalf("stop timeout %d accepted for a recipe that reviewed 180", seconds)
+		}
+	}
+}
+
 func TestRecipeUpdateSupportsNativePackageWithoutUpstreamSpecs(t *testing.T) {
 	manifest := &recipe.Manifest{Workloads: []recipe.Workload{{Image: recipe.Image{Reference: "native-image"}}}}
 	doc, err := json.Marshal(manifest)

@@ -277,6 +277,35 @@ Then run `sudo systemctl daemon-reload` and restart the agent. The supervisor, r
 
 **Licenses.** The procedure is MIT: a fork of `blaesus/dsgx10`, with `NOTICE` covering DeepSeek's MIT reference code and other third-party material. The DeepSeek-V4.1-Flash-1017 weights carry their own license.
 
+#### GLM-5.3 EXLR8 with gr8 on four Sparks
+
+[`glm53-exlr8-gr8-spark-tp4`](recipes/glm53-exlr8-gr8-spark-tp4/recipe.yaml) reviews [kindlingai's `glm-5.3-exlr8-4x-spark` at `e5a193b54eeba9facacbf2467fe11fd8b1d8fcf1`](https://github.com/kindlingai/glm-5.3-exlr8-4x-spark/tree/e5a193b54eeba9facacbf2467fe11fd8b1d8fcf1). It serves full GLM-5.3 (the EXLR8 `home` release with the DFlash2 drafter) with the gr8 v1.0.1 engine (gr8 commit `6333c78a4ab4cfedc706793d689f54858c576d84`) at TP=4 on all four Sparks. The repository has no scripts, only `compose.yaml` and `.env.example`, so the recipe declares a **Compose lifecycle**: every rank runs `docker compose up -d --pull never` to start and `docker compose down` to stop, in its own checkout, with the same rendered `.env`. There is no coordinator and no SSH between Sparks; the ranks find each other through `PEERS`. LMW observes the container `glm53-4x-spark` on every rank.
+
+**Compose review.** Instead of shell-script evidence, the compiler parses the pinned `compose.yaml` and refuses the source unless:
+- start and stop are exactly the two commands above, with no setup, status query, coordinator or source edits;
+- the project has a literal `name` and every service a literal `container_name`, and the recipe's `containers` are exactly those names;
+- every image is pinned by tag and `sha256` digest. The recipe may bind the image variable to that reference or to the same tag alone (`GR8_IMAGE=ghcr.io/kindlingai/gr8:v1.0.1`), because spark1's classic image store drops the repository digest on `docker load`;
+- every service uses `network_mode: host` and reads `.env` as its `env_file`, and no `build`, `extends`, `profiles`, `include` or Compose override file is present;
+- every volume source is a host path: a fixed absolute path or a required `path` setting, never a named volume that Compose would create empty;
+- no bound input is overridden by the service's `environment` or reconfigures Compose (`COMPOSE_*`) or Docker (`DOCKER_*`);
+- the longest `stop_grace_period`, plus 15 seconds for Compose, fits within `upstream.stopTimeoutSeconds`.
+
+Settings come from the `.env.example` keys and the Compose `${…}` interpolations. The image and stop-grace variables are never offered as settings.
+
+**Stop timeout.** `upstream.stopTimeoutSeconds` (1–1800) sets how long each rank's authored stop may run before the agent reports `upstream.stop_timeout`; without it the limit stays 15 seconds. This recipe sets 180, because `docker compose down` waits up to `GR8_STOP_GRACE=150s` for gr8's orderly quit. Planning requires agents that advertise `upstream-stop-timeout-v1` and reports `upstream.stop_timeout_unavailable` otherwise.
+
+**Environment.** LMW renders `.env` from `.env.example` with the values the fleet runs today: `GR8_MODEL=glm53`, `MODEL` and `DRAFTER` pinned to the Hugging Face commits the caches hold, `PEERS` set to the selected fabric's addresses in placement order (`10.10.0.14,10.10.0.11,10.10.0.12,10.10.0.13` for `spark4`, `spark1`, `spark2`, `spark3`), `PORT=8888`, `GR8_STOP_GRACE=150s`, `GR8_IMAGE=ghcr.io/kindlingai/gr8:v1.0.1` and `EXTRA_ENV` with the measured fast-restart settings (gen-cache, `GR8_QUIT_FAST=1`, compact TP=4 copies). `KV_STORE` is rendered empty, which gr8's launcher reads as unset, so the 200 GB SSD store is not preallocated. `PEERS`, `NODE_IP`, `SHAPE`, `IPS`, `IPS2` and `MENTAT` are LMW-managed.
+
+**Settings.** `gr8_cache` (bound to `GR8_CACHE`) and `gr8_home` (bound to `GR8_HOME`) are required absolute host paths, the same on all four Sparks, for example `/home/jjlink/gr8/cache` and `/home/jjlink/gr8/home`. They are not expanded: `~`, `$`, `..`, `:` and whitespace are rejected. `extra_env` defaults to the upstream fast-restart line. `variant`, `kv_format` and `hf_token` are optional and keep gr8's defaults when unset.
+
+**No downloads.** Compose never pulls: the gr8 image must already be loaded on every Spark. The model parts, the drafter, the gen-cache and the compact copies must already be in each Spark's `GR8_CACHE` directory (on the fleet, spark1–3 mount spark4's per-rank directories over NFS). LMW creates no volume. gr8 itself fetches any part its cache lacks, so a wrong cache path, or a different `variant`, would make it download.
+
+**Ports and readiness.** Rank 0 serves the OpenAI API and `/health` on port `8888`; the endpoint and readiness probe use the head's address. gr8 answers 503 while loading. LMW's readiness check has no deadline, so a slow first boot stays in health check (a warm boot takes about 71 s). Following the existing source-owned convention, each placement reserves port `8888` on its own node, although only rank 0 serves it. The recipe holds all four nodes exclusively in any case through its upstream node leases. gr8 also uses ports 7340, 7341 and 18600–18659 on the host network; LMW does not reserve them.
+
+**Deploying.** Plan with the head as rank 0 and the others as ranks 1–3, for example `spark4`, `spark1`, `spark2`, `spark3`, on the `ok` four-member `roce` fabric, and fill in `gr8_cache` and `gr8_home`. Stop any project started by hand first (`docker compose down` in its checkout): start refuses with `upstream.foreign_container` while a container named `glm53-4x-spark` exists. The agent needs `docker` with the Compose plugin on its `PATH`. When one rank stops, gr8's other containers exit non-zero and restart (`restart: on-failure`) while they wait up to `JOIN_TIMEOUT` (600 s). LMW reports a restarting container as starting.
+
+**Licenses.** The recipe repository and the gr8 engine are MIT. The weights carry the GLM-5.3 License. The DFlash2 drafter is CC BY-NC-ND 4.0: non-commercial use only, and a converted copy may not be shared.
+
 ## Serving lifecycle
 
 Serving separates deployments that still require operator attention from fully stopped history. A deployment remains in health check until its configured readiness probe succeeds; a running container alone is not reported healthy. An unexpected container exit records the rank, container, exit code, OOM state, runtime error, and persisted rank-specific logs; the controller then stops every remaining rank and releases leases only after each workload is confirmed down. Recovery is explicit: open the stopped deployment and choose **Restart** to create a fresh run with a newly planned, transactionally persisted placement. Repeated **Retry stop** actions are safe, and offline ranks retain their leases until reconnect confirms that the hardware is free.

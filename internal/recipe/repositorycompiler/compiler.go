@@ -40,6 +40,9 @@ const (
 	DSGB10SourcePath    = "ds41f-4xgx10-switchless"
 )
 
+// GLM53GR8RepositoryURL is kindlingai's four-Spark GLM-5.3 Compose project for gr8.
+const GLM53GR8RepositoryURL = "https://github.com/kindlingai/glm-5.3-exlr8-4x-spark"
+
 type Compiler = recipe.RepositoryCompiler
 
 // Registry prefers upstream-authored native bundles, then reviewed source procedures.
@@ -63,6 +66,7 @@ func NewRegistry(validator *recipe.Validator) *Registry {
 		{DSV41TensorFoldRepositoryURL, ".", "dsv41-flash-1017-exl3-tensorfold-spark-tp2"},
 		{GLM1104TensorFoldRepositoryURL, ".", "glm53-flash-1104-tensorfold-spark-tp2"},
 		{DSGB10RepositoryURL, DSGB10SourcePath, "deepseek-v41-flash-dsgb10-spark-tp4"},
+		{GLM53GR8RepositoryURL, ".", "glm53-exlr8-gr8-spark-tp4"},
 	} {
 		repositoryID, _, _, _ := recipe.RepositoryIdentity(recipe.Source{URL: entry.url, Path: entry.path})
 		registry.drivers[repositoryID] = &UpstreamCompiler{validator: validator, template: entry.template}

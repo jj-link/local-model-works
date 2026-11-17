@@ -26,6 +26,10 @@ import (
 
 var upstreamSHA = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
 var upstreamName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+
+// maxUpstreamStopTimeoutSeconds matches the recipe schema's stopTimeoutSeconds bound.
+const maxUpstreamStopTimeoutSeconds = 1800
+
 var upstreamEnvKey = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
 // upstreamRecord is retained even after removal: rollback workspaces and ownership
@@ -203,6 +207,9 @@ func validateUpstream(spec *ContainerSpec) error {
 				return fmt.Errorf("upstream.argv_invalid")
 			}
 		}
+	}
+	if u.StopTimeoutSeconds < 0 || u.StopTimeoutSeconds > maxUpstreamStopTimeoutSeconds {
+		return fmt.Errorf("upstream.stop_timeout_invalid: %d", u.StopTimeoutSeconds)
 	}
 	if u.ObserveOnly && len(u.Status) != 0 {
 		return fmt.Errorf("upstream.observer_status_invalid: only the coordinator queries status")
@@ -722,6 +729,7 @@ func (r *upstreamRuntime) Stop(ctx context.Context, id string, timeoutSeconds in
 	if err := r.requireExecution(); err != nil {
 		return err
 	}
+	timeoutSeconds = upstreamStopSeconds(rec.Spec.Upstream, timeoutSeconds)
 	// A rejected start has no lifecycle or ownership to undo. In particular,
 	// authored stop scripts must never run against the foreign containers that
 	// prevented this installation from acquiring its names.
@@ -765,9 +773,6 @@ func (r *upstreamRuntime) Stop(ctx context.Context, id string, timeoutSeconds in
 	if err := r.launch(rec, "stop", before); err != nil {
 		return err
 	}
-	if timeoutSeconds <= 0 {
-		timeoutSeconds = 15
-	}
 	deadline := time.NewTimer(time.Duration(timeoutSeconds) * time.Second)
 	defer deadline.Stop()
 	ticker := time.NewTicker(100 * time.Millisecond)
@@ -803,6 +808,16 @@ func (r *upstreamRuntime) Stop(ctx context.Context, id string, timeoutSeconds in
 		case <-ticker.C:
 		}
 	}
+}
+
+// upstreamStopSeconds is the authored stop's limit: the caller's, extended to
+// the recipe's reviewed StopTimeoutSeconds (for example a Compose
+// stop_grace_period), else 15 seconds.
+func upstreamStopSeconds(u *UpstreamSpec, requested int) int {
+	if seconds := max(requested, u.StopTimeoutSeconds); seconds > 0 {
+		return seconds
+	}
+	return 15
 }
 
 func (r *upstreamRuntime) cancel(ctx context.Context, rec *upstreamRecord, seconds int) error {

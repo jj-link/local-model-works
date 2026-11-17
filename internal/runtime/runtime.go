@@ -52,6 +52,10 @@ const UpstreamConfigurationProtocolFeature = "upstream-configuration-v1"
 // container-less placement holders to agents that understand both.
 const UpstreamStatusProtocolFeature = "upstream-status-v1"
 
+// UpstreamStopTimeoutProtocolFeature gates recipes whose authored stop needs
+// longer than the default 15 seconds to agents that honour StopTimeoutSeconds.
+const UpstreamStopTimeoutProtocolFeature = "upstream-stop-timeout-v1"
+
 // UpstreamSpec executes a reviewed repository's authored host lifecycle. It is
 // not a container security boundary; Approved acknowledges host/Docker authority.
 // Status is the authored liveness query; on the coordinator it replaces Docker
@@ -76,6 +80,9 @@ type UpstreamSpec struct {
 	// TelemetryFormat selects the agent's serving statistics reader on the
 	// coordinator ("dsgb10"); empty when the controller probes the endpoint.
 	TelemetryFormat string `json:"telemetryFormat,omitempty"`
+	// StopTimeoutSeconds extends how long the authored stop may run before
+	// upstream.stop_timeout; the caller's limit applies when it is longer.
+	StopTimeoutSeconds int `json:"stopTimeoutSeconds,omitempty"`
 }
 
 // ContainerSpec is the typed, JSON-stable workload description sent to an

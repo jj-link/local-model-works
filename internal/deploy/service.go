@@ -773,6 +773,15 @@ func (s *Service) plan(ctx context.Context, req PlanRequest, ignoredDeployments 
 				}
 			}
 		}
+		if w.Upstream.StopTimeoutSeconds != 0 {
+			for _, placement := range placements {
+				candidate := nodeByID[placement.NodeID]
+				if candidate == nil || candidate.inv == nil || !slices.Contains(candidate.inv.ProtocolFeatures, runtime.UpstreamStopTimeoutProtocolFeature) {
+					plan.Diagnostics = append(plan.Diagnostics, diag.Error("upstream.stop_timeout_unavailable",
+						fmt.Sprintf("node %s needs an updated agent supporting upstream-stop-timeout-v1 to wait %d seconds for this source's orderly stop", placement.NodeName, w.Upstream.StopTimeoutSeconds)))
+				}
+			}
+		}
 	}
 	for _, placement := range placements {
 		nodeLease := "upstream-node:" + placement.NodeID

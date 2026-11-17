@@ -25,6 +25,16 @@ func compileConfiguration(manifest *recipe.Manifest, readSource func(string) ([]
 	for wi := range manifest.Workloads {
 		workload := &manifest.Workloads[wi]
 		upstream := workload.Upstream
+		if workload.Env == nil {
+			workload.Env = make(map[string]string)
+		}
+		if composeLifecycle(upstream) {
+			collector := configurationCollector{manifest: manifest, workload: workload}
+			if err := collector.composeProjectInputs(readSource); err != nil {
+				return err
+			}
+			continue
+		}
 		name := strings.TrimPrefix(upstream.Start[0], "./")
 		content, err := readSource(name)
 		if err != nil {
@@ -33,9 +43,6 @@ func compileConfiguration(manifest *recipe.Manifest, readSource func(string) ([]
 		file, err := parseShell(content, name)
 		if err != nil {
 			return layoutError(name, err)
-		}
-		if workload.Env == nil {
-			workload.Env = make(map[string]string)
 		}
 		collector := configurationCollector{manifest: manifest, workload: workload}
 		if upstream.EnvTemplate != "" {
@@ -130,6 +137,8 @@ func parseShell(content []byte, name string) (*syntax.File, error) {
 type configurationCollector struct {
 	manifest *recipe.Manifest
 	workload *recipe.Workload
+	// reserved inputs are reviewed constants of the source, never settings.
+	reserved map[string]bool
 }
 
 // These values participate in LMW's coupled rank, endpoint, fabric, observation
@@ -152,7 +161,8 @@ func managedEnvironment(name string) bool {
 		"CONTAINER_NAME", "CONTAINER_HEAD", "CONTAINER_WORKER", "TP1_CONTAINER_NAME", "PROJECT_NAME",
 		"ENV_FILE", "COMPOSE_FILE", "NFS_VOLUME", "NFS_CONTAINER", "NFS_OVERRIDE_FILE",
 		"API_HOST", "API_URL", "CHAT_URL", "SERVED_MODEL_NAME", "WORKER_DIR", "DSPARK_MODEL",
-		"NATIVE_MAX_MODEL_LEN", "YARN_CEILING_MODEL_LEN", "EXPECTED_SHARDS", "DSPARK_PROPOSER_FILE":
+		"NATIVE_MAX_MODEL_LEN", "YARN_CEILING_MODEL_LEN", "EXPECTED_SHARDS", "DSPARK_PROPOSER_FILE",
+		"PEERS", "NODE_IP", "SHAPE", "IPS", "IPS2", "MENTAT", "CONTROL_PORT", "S2PORT":
 		return true
 	case "HOME", "PATH", "LD_LIBRARY_PATH", "CUDA_HOME", "CUDA_PATH", "CUDAToolkit_ROOT",
 		"TP_SIZE", "TP3_PATCH_DIR", "DSPARK_PATCHES_DIR", "COMPOSE_ENV_FILE", "WORKER_SCRIPT_DIR":
@@ -196,7 +206,7 @@ func (c *configurationCollector) bindEnvironment(name, value, description, sourc
 		}
 		return
 	}
-	if managedEnvironment(name) {
+	if managedEnvironment(name) || c.reserved[name] {
 		return
 	}
 	key := strings.ToLower(name)

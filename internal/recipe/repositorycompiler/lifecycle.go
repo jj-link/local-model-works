@@ -44,6 +44,12 @@ func verifyLifecycle(manifest *recipe.Manifest, readSource func(string) ([]byte,
 		if u == nil || len(u.Start) == 0 || len(u.Stop) == 0 {
 			return layoutError("", fmt.Errorf("source-owned workload requires authored start and stop entrypoints"))
 		}
+		if composeLifecycle(u) {
+			if err := verifyComposeLifecycle(&workload, manifest.ParameterByName, readSource); err != nil {
+				return err
+			}
+			continue
+		}
 		install := append([][]string(nil), u.Install...)
 		ranks := make([]int, 0, len(u.InstallByRank))
 		for rank := range u.InstallByRank {

@@ -166,6 +166,7 @@
         "start": { "$ref": "#/$defs/upstreamArgv" },
         "stop": { "$ref": "#/$defs/upstreamArgv" },
         "status": { "$ref": "#/$defs/upstreamArgv", "description": "Authored liveness query run on the coordinator (exit 0: serving, otherwise not running). Runtime state then comes from it instead of Docker, and containers may be empty for sources that run plain host processes." },
+        "stopTimeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 1800, "description": "How long each rank's authored stop may take before the agent reports upstream.stop_timeout. Unset: 15 seconds. Set it above the source's own orderly shutdown (for example a Compose stop_grace_period)." },
         "containers": { "$ref": "#/$defs/upstreamContainerList" },
         "coordinatorRank": { "type": "integer", "const": 0, "description": "The authored coordinator runs on the API head (rank zero); other ranks independently observe it." },
         "containersByRank": {
@@ -332,7 +333,7 @@
         "description": { "type": "string", "maxLength": 1000 },
         "label": { "type": "string", "maxLength": 256 },
         "group": { "type": "string", "maxLength": 256 },
-        "format": { "type": "string", "enum": ["", "argv"] },
+        "format": { "type": "string", "enum": ["", "argv", "path"], "description": "argv: a JSON array of literal arguments. path: an absolute host path, passed verbatim (no ~ or variable expansion)." },
         "optional": { "type": "boolean", "description": "Omission preserves the upstream default instead of requiring an override." },
         "forbiddenArgs": { "type": "array", "maxItems": 128, "uniqueItems": true, "items": { "type": "string", "maxLength": 128, "pattern": "^--?[A-Za-z0-9][A-Za-z0-9_-]*$" } },
         "argvPolicy": { "type": "string", "enum": ["", "docker"] },

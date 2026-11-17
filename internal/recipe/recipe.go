@@ -256,6 +256,9 @@ type UpstreamExecution struct {
 	// Telemetry names how the coordinator's agent reads serving statistics
 	// when the source exposes no metrics endpoint the controller can probe.
 	Telemetry *UpstreamTelemetry `json:"telemetry,omitempty"`
+	// StopTimeoutSeconds is how long the authored stop may take before the
+	// agent reports upstream.stop_timeout; zero keeps the default 15 seconds.
+	StopTimeoutSeconds int `json:"stopTimeoutSeconds,omitempty"`
 }
 
 // UpstreamTelemetry selects an agent-side serving statistics reader.
