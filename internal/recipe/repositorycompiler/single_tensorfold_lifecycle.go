@@ -1,6 +1,7 @@
 package repositorycompiler
 
 import (
+	"bytes"
 	"fmt"
 	"strconv"
 	"strings"
@@ -12,6 +13,8 @@ import (
 // procedure. Prove its actual listener and serving arguments, not the separate
 // parser-check container or an unrelated reference to HOST/PORT in a URL.
 // With forwarded entrypoint arguments, also prove they reach the option array.
+// The installed 20e15e41 revision and the b956dba8 update both compile: the
+// update inserts an optional reviewed CMD_PREFIX word before tensorfold-native.
 func verifySingleTensorFoldLaunch(name string, forwarded bool, readSource func(string) ([]byte, error)) error {
 	content, err := readSource(strings.TrimPrefix(name, "./"))
 	if err != nil {
@@ -24,7 +27,10 @@ func verifySingleTensorFoldLaunch(name string, forwarded bool, readSource func(s
 	arguments, forwards := false, false
 	// The native-engine source keeps --name beside the endpoint, forwards the
 	// entrypoint's arguments through USER_ARGS and runs Docker from an array.
+	// The b956dba8 update may add one reviewed CMD_PREFIX word before the
+	// serving command; every assignment to it must be one of the reviewed forms.
 	native, userForwards, snapshot, model := false, false, false, false
+	prefix := cmdPrefixReviewed(file)
 	launches := map[string]bool{}
 	for _, stmt := range file.Stmts {
 		call, ok := stmt.Cmd.(*syntax.CallExpr)
@@ -79,7 +85,7 @@ func verifySingleTensorFoldLaunch(name string, forwarded bool, readSource func(s
 					for _, elem := range assignment.Array.Elems {
 						words = append(words, elem.Value)
 					}
-					if native && userForwards && model && nativeTensorFoldLaunch(words) {
+					if native && userForwards && model && nativeTensorFoldLaunch(words, prefix) {
 						launches[assignment.Name.Value] = true
 					}
 				}
@@ -135,25 +141,104 @@ func verifySingleTensorFoldLaunch(name string, forwarded bool, readSource func(s
 }
 
 // nativeTensorFoldLaunch recognizes the Docker command the native-engine source
-// builds as an array: the named container, selected image, prepared snapshot,
-// model alias, fixed endpoint, then the source-owned and forwarded options.
-func nativeTensorFoldLaunch(words []*syntax.Word) bool {
-	if len(words) < 16 || words[0].Lit() != "docker" || words[1].Lit() != "run" {
+// builds as an array: the named container, selected image, optionally the
+// reviewed CMD_PREFIX wrapper, the prepared snapshot, model alias, fixed
+// endpoint, then the source-owned and forwarded options.
+func nativeTensorFoldLaunch(words []*syntax.Word, prefix bool) bool {
+	if len(words) < 15 || words[0].Lit() != "docker" || words[1].Lit() != "run" {
+		return false
+	}
+	args := words[len(words)-11:]
+	p, u := simpleExpansion(args[9]), simpleExpansion(args[10])
+	if !(args[0].Lit() == "tensorfold-native" && args[1].Lit() == "serve" &&
+		simpleVariable(args[2]) == "MODEL_ARG" && args[3].Lit() == "--name" && simpleVariable(args[4]) == "SERVED_NAME" &&
+		args[5].Lit() == "--host" && simpleVariable(args[6]) == "HOST" && args[7].Lit() == "--port" && simpleVariable(args[8]) == "PORT" &&
+		p != nil && p.Param.Value == "SERVE_ARGS" && arrayExpansion(args[9]) &&
+		u != nil && u.Param.Value == "USER_ARGS" && arrayExpansion(args[10])) {
+		return false
+	}
+	// The word before tensorfold-native is the selected image, or the update's
+	// optional reviewed CMD_PREFIX wrapper with the image before it.
+	offset := 12
+	switch {
+	case simpleVariable(words[len(words)-12]) == "IMAGE":
+	case cmdPrefixExpansion(words[len(words)-12]) && simpleVariable(words[len(words)-13]) == "IMAGE" && prefix:
+		// The update's VIDEO=1 wrapper: only a source that assigns CMD_PREFIX
+		// one of the reviewed values may place it before the serving command.
+		offset = 13
+	default:
 		return false
 	}
 	named := false
-	for i := 2; i+1 < len(words)-12; i++ {
+	for i := 2; i+1 < len(words)-offset; i++ {
 		if words[i].Lit() == "--name" && simpleVariable(words[i+1]) == "CONTAINER_NAME" {
 			named = true
 		}
 	}
-	args := words[len(words)-12:]
-	p, u := simpleExpansion(args[10]), simpleExpansion(args[11])
-	return named && simpleVariable(args[0]) == "IMAGE" && args[1].Lit() == "tensorfold-native" && args[2].Lit() == "serve" &&
-		simpleVariable(args[3]) == "MODEL_ARG" && args[4].Lit() == "--name" && simpleVariable(args[5]) == "SERVED_NAME" &&
-		args[6].Lit() == "--host" && simpleVariable(args[7]) == "HOST" && args[8].Lit() == "--port" && simpleVariable(args[9]) == "PORT" &&
-		p != nil && p.Param.Value == "SERVE_ARGS" && arrayExpansion(args[10]) &&
-		u != nil && u.Param.Value == "USER_ARGS" && arrayExpansion(args[11])
+	return named
+}
+
+// qwenTensorFoldVideoPrefix is b956dba8's only non-empty CMD_PREFIX value: it
+// puts the image's libtfvideo.so on the loader's path and runs the reviewed
+// serving command unchanged. VIDEO=0 keeps the empty default.
+const qwenTensorFoldVideoPrefix = `export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}/opt/tensorfold/libexec/tfvideo"; exec "$@"`
+
+// cmdPrefixReviewed reports whether every CMD_PREFIX assignment in the file is
+// one of the two reviewed values, and at least one exists. The assignment can
+// sit inside a conditional command, so this walks the whole file; an unreviewed
+// value could wrap the reviewed launch in arbitrary commands.
+func cmdPrefixReviewed(file *syntax.File) bool {
+	assignments := 0
+	reviewed := true
+	syntax.Walk(file, func(node syntax.Node) bool {
+		call, ok := node.(*syntax.CallExpr)
+		if !ok {
+			return true
+		}
+		for _, assignment := range call.Assigns {
+			if assignment.Name == nil || assignment.Name.Value != "CMD_PREFIX" {
+				continue
+			}
+			assignments++
+			if assignment.Append || assignment.Index != nil || assignment.Array == nil || !cmdPrefixValue(assignment.Array.Elems) {
+				reviewed = false
+			}
+		}
+		return true
+	})
+	return reviewed && assignments > 0
+}
+
+// cmdPrefixValue accepts the empty array and the exact video wrapper words.
+func cmdPrefixValue(elems []*syntax.ArrayElem) bool {
+	if len(elems) == 0 {
+		return true
+	}
+	if len(elems) != 4 {
+		return false
+	}
+	values := make([]string, len(elems))
+	for i, elem := range elems {
+		value, ok := constantWord(elem.Value)
+		if !ok {
+			return false
+		}
+		values[i] = value
+	}
+	return values[0] == "sh" && values[1] == "-c" && values[2] == qwenTensorFoldVideoPrefix && values[3] == "tfvideo"
+}
+
+// cmdPrefixExpansion recognizes the authored conditional expansion of that
+// array, `${CMD_PREFIX[@]+"${CMD_PREFIX[@]}"}`, by its parsed syntax.
+func cmdPrefixExpansion(word *syntax.Word) bool {
+	if word == nil {
+		return false
+	}
+	var canonical bytes.Buffer
+	if err := syntax.NewPrinter().Print(&canonical, word); err != nil {
+		return false
+	}
+	return canonical.String() == `${CMD_PREFIX[@]+"${CMD_PREFIX[@]}"}`
 }
 
 // modelSnapshotCall reports whether word is exactly $(model_sub), the source's
