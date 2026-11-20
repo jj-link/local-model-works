@@ -1,25 +1,25 @@
 diff --git a/ds41f-4xgx10-switchless/tools/vision/vision_encoder.py b/ds41f-4xgx10-switchless/tools/vision/vision_encoder.py
-index c685939..9939cf2 100644
+index 21f77df..5ede218 100644
 --- a/ds41f-4xgx10-switchless/tools/vision/vision_encoder.py
 +++ b/ds41f-4xgx10-switchless/tools/vision/vision_encoder.py
-@@ -40,6 +40,7 @@ p.add_argument("--port", type=int, default=18950)
- p.add_argument("--max-images", type=int, default=16)
- p.add_argument("--max-bytes", type=int, default=32 << 20)  # per fetched image
+@@ -51,6 +51,7 @@
+ p.add_argument("--max-video-bytes", type=int, default=128 << 20)
+ p.add_argument("--video-timeout-s", type=float, default=60)
  p.add_argument("--idle-unload-s", type=float, default=0)   # 0: keep the weights resident
 +p.add_argument("--cache-mib", type=int, default=1024)      # encoded spans kept by image hash; 0: none
  a = p.parse_args()
  
  sys.path.insert(0, os.path.join(a.model, "inference"))
-@@ -75,6 +76,22 @@ assert args.vision_n_layers > 0
- _model = None
+@@ -87,8 +88,24 @@
  _lock = threading.Lock()
+ _video_lock = threading.Lock()
  _last = time.time()
 +# sha256 of an image's bytes -> (its span's rows as bytes, grid, rows), least recently used first. Agents
 +# send their earlier screenshots again with every turn; a hit skips the encoder.
 +_cache = {}
 +_cache_bytes = 0
-+
-+
+ 
+ 
 +def remember(key, blob, g, rows):
 +    global _cache_bytes
 +    cap = a.cache_mib << 20
@@ -27,17 +27,33 @@ index c685939..9939cf2 100644
 +        return
 +    _cache[key] = (blob, g, rows)
 +    _cache_bytes += len(blob)
-+    while _cache_bytes > cap:
++    while _cache_bytes > cap and _cache:
 +        old = next(iter(_cache))
 +        _cache_bytes -= len(_cache.pop(old)[0])
- 
- 
++
++
  def log(*x):
-@@ -180,14 +197,23 @@ def handle(req):
-         for r in recs:
+     print(time.strftime("%H:%M:%S"), *x, flush=True)
+ 
+@@ -283,6 +300,7 @@
+ 
+ 
+ def handle(req):
++    global _cache_bytes
+     recs = req.get("images") or []
+     if not recs or len(recs) > a.max_images:
+         raise ValueError("between 1 and %d images per request" % a.max_images)
+@@ -292,20 +310,36 @@
+         for k, r in enumerate(recs, 1):
              t0 = time.time()
              raw = fetch(r)
--            span, g = encode(raw)
+-            patches, types, grid = measure(raw)
+-            total += types.numel()
+-            if total > limit:  # stop here, before the ViT runs on this image: it and the rest are never encoded
+-                raise TooManyRows("at most %d image tokens per request; the first %d of %d images already take %d"
+-                                  % (limit, k, len(recs), total))
+-            span, g = encode(patches, types, grid)
+-            assert span.shape[0] == types.numel(), (span.shape, types.numel())
 -            torch.cuda.synchronize()
 -            ms = 1e3 * (time.time() - t0)
 -            blobs.append(span.view(torch.int16).cpu().numpy().tobytes())
@@ -46,14 +62,27 @@ index c685939..9939cf2 100644
 -                        "bytes": len(raw)})
 -            log(f"image {len(raw)} B -> {g[2]}x{g[3]} tokens ({span.shape[0]} rows) in {ms:.0f} ms")
 +            hit = _cache.pop(h, None)
++            if hit is not None:
++                _cache_bytes -= len(hit[0])  # popped here, so that a refused request does not leave it counted
 +            if hit is None:
-+                span, g = encode(raw)
++                patches, types, grid = measure(raw)
++                total += types.numel()
++                if total > limit:  # stop here, before the ViT runs on this image: it and the rest are never encoded
++                    raise TooManyRows("at most %d image tokens per request; the first %d of %d images already take %d"
++                                      % (limit, k, len(recs), total))
++                span, g = encode(patches, types, grid)
++                assert span.shape[0] == types.numel(), (span.shape, types.numel())
 +                torch.cuda.synchronize()
 +                hit = (span.view(torch.int16).cpu().numpy().tobytes(), g, span.shape[0])
 +                remember(h, *hit)
 +                cached = False
 +            else:
++                total += hit[2]  # a cached image's rows still count toward the request's cap
++                if total > limit:
++                    raise TooManyRows("at most %d image tokens per request; the first %d of %d images already take %d"
++                                      % (limit, k, len(recs), total))
 +                _cache[h] = hit  # most recently used
++                _cache_bytes += len(hit[0])
 +                cached = True
 +            blob, g, rows = hit
 +            ms = 1e3 * (time.time() - t0)

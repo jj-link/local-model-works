@@ -254,8 +254,12 @@ const dsgb10ReviewedNonStreaming = `    // non-streaming
     // KEEP_ALIVE and then the object, so a client that went away is noticed at the next write and
     // dropping gen cancels its request instead of decoding for no one.
     let thinking = p.mode == ThinkingMode::Thinking;
+    // LMW: upstream's image-row budget is released when Prepared drops; this handler returns before the
+    // answer ends, so the task holds it until then.
+    let held = p.rows_held.take();
     let (tx, rx) = mpsc::channel::<Result<Bytes, Infallible>>(4);
     tokio::spawn(async move {
+        let _held = held;
         let (mut reasoning, mut content, mut calls) = (String::new(), String::new(), Vec::new());
         let mut out = Vec::new();
         let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + KEEP_ALIVE, KEEP_ALIVE);
@@ -319,64 +323,6 @@ func (c *configurationCollector) dsgb10CancelOrphans(readSource func(string) ([]
 	configuration.Edits = append(configuration.Edits, sourceconfig.Edit{
 		Start: at, End: at + len(dsgb10NonStreaming), Template: dsgb10ReviewedNonStreaming, Format: "literal",
 	})
-	return nil
-}
-
-// dsgb10KeepNewestImages is inserted before server.rs's prepare. Agent clients
-// send every earlier image again with each turn, so once a conversation holds
-// more than vision::MAX_IMAGES images, upstream refuses every later request.
-// The newest MAX_IMAGES image parts are kept and each older one becomes a text
-// note. Upstream's own limit check after encoding stays as it is.
-const dsgb10KeepNewestImages = `/// LMW: agent clients send every earlier image again with each turn, so a conversation with more than
-/// vision::MAX_IMAGES images would be refused on every turn. The newest MAX_IMAGES image parts are kept;
-/// each older one becomes a text note.
-fn lmw_keep_newest_images(messages: &mut [Value]) {
-    let is_image = |p: &Value| matches!(p.get("type").and_then(Value::as_str), Some("image_url" | "image"));
-    let total: usize = messages
-        .iter()
-        .filter_map(|m| m.get("content").and_then(Value::as_array))
-        .map(|parts| parts.iter().filter(|p| is_image(p)).count())
-        .sum();
-    let mut excess = total.saturating_sub(crate::vision::MAX_IMAGES);
-    if excess == 0 {
-        return;
-    }
-    let note = format!("[earlier image omitted: only the {} most recent images are sent]", crate::vision::MAX_IMAGES);
-    for parts in messages.iter_mut().filter_map(|m| m.get_mut("content").and_then(Value::as_array_mut)) {
-        for p in parts.iter_mut().filter(|p| is_image(p)).take(excess) {
-            *p = json!({"type": "text", "text": note});
-            excess -= 1;
-        }
-        if excess == 0 {
-            break;
-        }
-    }
-}
-
-`
-
-// dsgb10KeepNewestImagesCall runs it on the converted messages, before encoding.
-const dsgb10KeepNewestImagesCall = "    lmw_keep_newest_images(&mut messages);\n"
-
-// dsgb10ImageWindow inserts dsgb10KeepNewestImages and its call into
-// server.rs's prepare. Each anchor must occur exactly once in the pinned file,
-// or the source is rejected; the edits only insert text.
-func (c *configurationCollector) dsgb10ImageWindow(readSource func(string) ([]byte, error)) error {
-	content, err := readSource(dsgb10ServerSource)
-	if err != nil {
-		return layoutError(dsgb10ServerSource, err)
-	}
-	configuration := c.configurationFile(content, dsgb10ServerSource)
-	for _, edit := range []struct{ anchor, after, text string }{
-		{"\npub fn prepare(cfg: &ServerConfig, req: &Value) -> Result<Prepared, String> {", "\n", dsgb10KeepNewestImages},
-		{"    messages.iter_mut().for_each(crate::encoding::neutralize_image_placeholder);\n", "    messages.iter_mut().for_each(crate::encoding::neutralize_image_placeholder);\n", dsgb10KeepNewestImagesCall},
-	} {
-		if count := strings.Count(string(content), edit.anchor); count != 1 {
-			return layoutError(dsgb10ServerSource, fmt.Errorf("image window anchor %q occurs %d times, want 1", edit.anchor, count))
-		}
-		at := strings.Index(string(content), edit.anchor) + len(edit.after)
-		configuration.Edits = append(configuration.Edits, sourceconfig.Edit{Start: at, End: at, Template: edit.text, Format: "literal"})
-	}
 	return nil
 }
 
@@ -487,8 +433,10 @@ async fn start_images(app: &Arc<App>, p: &Prepared, pass: Pass, info: crate::pro
     let Some(addr) = app.cfg.vision_addr.clone() else {
         return Err(bad("image, audio and video input are not supported".into()));
     };
-    let enc = crate::vision::encode(&addr, &p.images, Duration::from_secs(90)).await.map_err(|e| {
-        if e.starts_with("cannot read") { bad(e) } else { ApiError(StatusCode::SERVICE_UNAVAILABLE, "server_error".into(), e) }
+    // Each URL fetch can take 20 s; allow a full 100-image request to finish encoding.
+    let image_timeout = Duration::from_secs(90 + 20 * p.images.len().saturating_sub(1) as u64);
+    let enc = crate::vision::encode(&addr, &p.images, image_timeout, app.cfg.max_image_rows).await.map_err(|e| {
+        if crate::vision::is_request_error(&e) { bad(e) } else { ApiError(StatusCode::SERVICE_UNAVAILABLE, "server_error".into(), e) }
     })?;
     let ids = {
         let (app2, text) = (app.clone(), p.prompt.clone());
@@ -497,6 +445,11 @@ async fn start_images(app: &Arc<App>, p: &Prepared, pass: Pass, info: crate::pro
             .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "server_error".into(), e.to_string()))?
     };
     let (ids, starts) = crate::vision::expand(&ids, &enc.rows).map_err(bad)?;
+    let (n_images, n_rows, encoder_ms) = (enc.rows.len(), enc.rows.iter().sum::<u32>(), enc.ms);
+    // the encoder has said what the images really take: hold that, not the estimate
+    if let Some(held) = &p.rows_held {
+        held.shrink_to(n_rows as usize);
+    }
     let ctx = info.max_context as usize;
     if ids.len() >= ctx {
         return Err(bad(format!("the prompt is {} tokens with its images; the context window is {ctx}", ids.len())));
@@ -521,14 +474,12 @@ async fn start_images(app: &Arc<App>, p: &Prepared, pass: Pass, info: crate::pro
         prefix_hint: 0,
         stop_ids: stop_ids.clone(),
         prompt: ids.clone(),
-        images: Some(crate::vision::payload(&starts, &enc)),
+        images: Some(crate::vision::payload(&starts, enc)), // the encoder's buffer itself, not a copy
+        prediction: Vec::new(),
     };
     let (req_id, rx) = app.engine.submit(submit).map_err(|e| ApiError(StatusCode::SERVICE_UNAVAILABLE, "server_error".into(), e))?;
     eprintln!(
-        "req {req_id} images: {} ({} rows), encoder {:.0} ms; prompt {} ids; session {session_id} (not kept)",
-        enc.rows.len(),
-        enc.rows.iter().sum::<u32>(),
-        enc.ms,
+        "req {req_id} images: {n_images} ({n_rows} rows), encoder {encoder_ms:.0} ms; prompt {} ids; session {session_id} (not kept)",
         ids.len()
     );
     Ok(Gen {
@@ -550,8 +501,10 @@ async fn start_images(app: &Arc<App>, p: &Prepared, pass: Pass, info: crate::pro
     let Some(addr) = app.cfg.vision_addr.clone() else {
         return Err(bad("image, audio and video input are not supported".into()));
     };
-    let enc = crate::vision::encode(&addr, &p.images, Duration::from_secs(90)).await.map_err(|e| {
-        if e.starts_with("cannot read") { bad(e) } else { ApiError(StatusCode::SERVICE_UNAVAILABLE, "server_error".into(), e) }
+    // Each URL fetch can take 20 s; allow a full 100-image request to finish encoding.
+    let image_timeout = Duration::from_secs(90 + 20 * p.images.len().saturating_sub(1) as u64);
+    let enc = crate::vision::encode(&addr, &p.images, image_timeout, app.cfg.max_image_rows).await.map_err(|e| {
+        if crate::vision::is_request_error(&e) { bad(e) } else { ApiError(StatusCode::SERVICE_UNAVAILABLE, "server_error".into(), e) }
     })?;
     let keys: Vec<crate::session::ImageKey> =
         enc.rows.iter().zip(&enc.hashes).map(|(&rows, &hash)| crate::session::ImageKey { hash, rows }).collect();
@@ -575,6 +528,11 @@ async fn start_images(app: &Arc<App>, p: &Prepared, pass: Pass, info: crate::pro
         Ok(x) => x,
         Err(e) => return fail(bad(e)),
     };
+    let (n_images, n_rows, encoder_ms) = (enc.rows.len(), enc.rows.iter().sum::<u32>(), enc.ms);
+    // the encoder has said what the images really take: hold that, not the estimate
+    if let Some(held) = &p.rows_held {
+        held.shrink_to(n_rows as usize);
+    }
     let ctx = info.max_context as usize;
     if ids.len() >= ctx {
         return fail(bad(format!("the prompt is {} tokens with its images; the context window is {ctx}", ids.len())));
@@ -601,17 +559,15 @@ async fn start_images(app: &Arc<App>, p: &Prepared, pass: Pass, info: crate::pro
         prefix_hint: reused as u32,
         stop_ids: stop_ids.clone(),
         prompt: ids.clone(),
-        images: Some(crate::vision::payload(&starts, &enc)),
+        images: Some(crate::vision::payload(&starts, enc)), // the encoder's buffer itself, not a copy
+        prediction: Vec::new(),
     };
     let (req_id, rx) = match app.engine.submit(submit) {
         Ok(x) => x,
         Err(e) => return fail(ApiError(StatusCode::SERVICE_UNAVAILABLE, "server_error".into(), e)),
     };
     eprintln!(
-        "req {req_id} images: {} ({} rows), encoder {:.0} ms; prompt {} ids; plan: {}",
-        enc.rows.len(),
-        enc.rows.iter().sum::<u32>(),
-        enc.ms,
+        "req {req_id} images: {n_images} ({n_rows} rows), encoder {encoder_ms:.0} ms; prompt {} ids; plan: {}",
         ids.len(),
         plan.describe(p.prompt.len())
     );

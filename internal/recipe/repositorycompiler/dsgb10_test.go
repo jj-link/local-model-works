@@ -22,7 +22,7 @@ func dsgb10Source(t *testing.T) recipe.RepositorySource {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return recipe.RepositorySource{URL: DSGB10RepositoryURL, Path: DSGB10SourcePath, CommitSHA: "f2117916f2a4cac0f79fa41680ebd39bf5d42b51", RepositoryID: id}
+	return recipe.RepositorySource{URL: DSGB10RepositoryURL, Path: DSGB10SourcePath, CommitSHA: "22a39ac236d497d0465cfcfebeff11f02b76818f", RepositoryID: id}
 }
 
 // The fixture mirrors the pinned source directory; LICENSE and NOTICE come
@@ -110,9 +110,8 @@ func TestDSGB10PinnedCompiler(t *testing.T) {
 	}
 	// The reviewed edits remove upstream's key-file requirement, add the
 	// front-end's live token counter, cancel abandoned non-streaming requests,
-	// keep only the newest images of a request, reuse kept sessions for
-	// requests with images and make an ending request pause its batch, and
-	// nothing else.
+	// reuse kept sessions for requests with images and make an ending request
+	// pause its batch, and nothing else.
 	if len(upstream.Configuration) != 5 || upstream.Configuration[0].Path != "engine/server/service.sh" ||
 		upstream.Configuration[1].Path != dsgb10GateSource || upstream.Configuration[2].Path != dsgb10ServerSource ||
 		upstream.Configuration[3].Path != dsgb10ServeSource || upstream.Configuration[4].Path != dsgb10SessionSource {
@@ -162,8 +161,6 @@ func TestDSGB10PinnedCompiler(t *testing.T) {
 			"dsgb10:requests_running {}\\n\",\n        crate::gate::tokens_per_second(),\n        app.gate.in_flight()",
 			"}\n\nasync fn health(",
 			dsgb10ReviewedNonStreaming,
-			"}\n\n" + dsgb10KeepNewestImages + "pub fn prepare(",
-			"neutralize_image_placeholder);\n" + dsgb10KeepNewestImagesCall + "\n    // tools",
 			dsgb10ReviewedStartImages,
 		},
 		4: {
@@ -256,7 +253,6 @@ func TestDSGB10RejectsChangedLifecycle(t *testing.T) {
 		"token stream renamed":      {"frontend/src/server.rs", "EngineEvent::Tokens(t) => {\n", "EngineEvent::Tokens(tokens) => {\n"},
 		"gate status reworded":      {"frontend/src/gate.rs", `refused {}",`, `rejected {}",`},
 		"batch pause rule changed":  {"engine/server/serve.cpp", `(ends || admissible())`, `(admissible() || ends)`},
-		"image anchor moved":        {"frontend/src/server.rs", "    messages.iter_mut().for_each(crate::encoding::neutralize_image_placeholder);\n", "    messages.iter_mut().for_each(encoding::neutralize_image_placeholder);\n"},
 		"session matching changed":  {"frontend/src/session.rs", "let n = common_prefix(text.as_bytes(), s.text.as_bytes());", "let n = common_prefix(s.text.as_bytes(), text.as_bytes());"},
 		"engine prefix changed":     {"engine/server/serve.cpp", "std::min(lcp(src->hist, prompt), n - 1)", "std::min(lcp(prompt, src->hist), n - 1)"},
 		"image start changed":       {"frontend/src/server.rs", "session {session_id} (not kept)", "session {session_id}"},
