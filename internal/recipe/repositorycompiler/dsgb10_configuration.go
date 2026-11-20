@@ -83,13 +83,16 @@ type dsgb10ServerLayout struct {
 	startImagesReviewed  string
 	nonStreamingReviewed string
 	keepNewestImages     bool
+	halfOpenTuning       bool
 }
 
 // dsgb10ServerLayouts are the pinned shapes, newest first: 22a39ac2's rewritten
-// vision path, then f2117916's 2.2.0 path.
+// vision path, then f2117916's 2.2.0 path. The half-open client tuning belongs
+// to the newer layout: the 2.2.0 baseline compile must reproduce the installed
+// manifest byte for byte, so it must not gain the new edits.
 var dsgb10ServerLayouts = []dsgb10ServerLayout{
-	{dsgb10StartImages, dsgb10ReviewedStartImages, dsgb10ReviewedNonStreaming, false},
-	{dsgb10StartImagesLegacy, dsgb10ReviewedStartImagesLegacy, dsgb10ReviewedNonStreamingLegacy, true},
+	{dsgb10StartImages, dsgb10ReviewedStartImages, dsgb10ReviewedNonStreaming, false, true},
+	{dsgb10StartImagesLegacy, dsgb10ReviewedStartImagesLegacy, dsgb10ReviewedNonStreamingLegacy, true, false},
 }
 
 // dsgb10ServerLayoutFor selects the one layout whose start_images occurs
@@ -762,6 +765,125 @@ func (c *configurationCollector) dsgb10ImageReuse(readSource func(string) ([]byt
 		}
 		if count := strings.Count(string(content), edit.pinned); count != 1 {
 			return layoutError(edit.path, fmt.Errorf("image reuse block %q occurs %d times, want 1", firstLine(edit.pinned), count))
+		}
+		at := strings.Index(string(content), edit.pinned)
+		configuration := c.configurationFile(content, edit.path)
+		configuration.Edits = append(configuration.Edits, sourceconfig.Edit{
+			Start: at, End: at + len(edit.pinned), Template: edit.reviewed, Format: "literal",
+		})
+	}
+	return nil
+}
+
+// dsgb10FrontendManifest and dsgb10FrontendMain are where dsfront accepts
+// client connections. A client that vanishes without a FIN or RST (a WiFi
+// drop) leaves the connection half-open; the kernel keeps retransmitting until
+// tcp_retries2 expires (about 16 minutes), and the request holds its engine
+// slot for that long. The reviewed edit sets TCP_USER_TIMEOUT (30 s) and TCP
+// keepalive (10 s idle, 5 s interval, 3 probes) on every accepted socket, so
+// the socket errors in about 30 s, hyper drops the response body, and the
+// existing cancel path drops the request's generator.
+const (
+	dsgb10FrontendManifest = "frontend/Cargo.toml"
+	dsgb10FrontendMain     = "frontend/src/main.rs"
+)
+
+const dsgb10Socket2 = `socket2 = { version = "0.6", features = ["all"] }
+`
+
+const dsgb10ClientTuning = `/// LMW: socket options for every accepted client connection. A client that vanishes without a FIN
+/// or RST (a WiFi drop) leaves the connection half-open, and the kernel would keep retransmitting
+/// for about 16 minutes. TCP_USER_TIMEOUT aborts a connection whose data stays unacknowledged for
+/// 30 s; keepalive probes an idle one (a long prefill) after 10 s, every 5 s, three times. Either
+/// failure errors the connection's I/O, hyper drops the response body, and the existing cancel path
+/// drops the request's generator.
+fn tune_client(stream: &mut tokio::net::TcpStream) {
+    let socket = socket2::SockRef::from(&*stream);
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(std::time::Duration::from_secs(10))
+        .with_interval(std::time::Duration::from_secs(5))
+        .with_retries(3);
+    if let Err(e) = socket.set_tcp_keepalive(&keepalive) {
+        eprintln!("client socket keepalive: {e}");
+    }
+    if let Err(e) = socket.set_tcp_user_timeout(Some(std::time::Duration::from_secs(30))) {
+        eprintln!("client socket user timeout: {e}");
+    }
+}
+
+`
+
+const dsgb10HalfOpenTest = `#[cfg(test)]
+mod half_open_tests {
+    use super::tune_client;
+    use std::time::Duration;
+
+    // A peer that drops packets cannot be simulated without privileges; this checks the options
+    // the kernel needs to abort a half-open connection and to probe an idle one.
+    #[tokio::test]
+    async fn client_sockets_get_user_timeout_and_keepalive() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (accepted, connected) = tokio::join!(listener.accept(), tokio::net::TcpStream::connect(addr));
+        let (mut stream, _) = accepted.unwrap();
+        connected.unwrap();
+        tune_client(&mut stream);
+        let socket = socket2::SockRef::from(&stream);
+        assert_eq!(socket.tcp_user_timeout().unwrap(), Some(Duration::from_secs(30)));
+        assert!(socket.keepalive().unwrap(), "SO_KEEPALIVE");
+        assert_eq!(socket.tcp_keepalive_time().unwrap(), Duration::from_secs(10));
+        assert_eq!(socket.tcp_keepalive_interval().unwrap(), Duration::from_secs(5));
+        assert_eq!(socket.tcp_keepalive_retries().unwrap(), 3);
+    }
+}
+
+`
+
+// dsgb10HalfOpenEdits set the socket options on every accepted client
+// connection. The listener is wrapped with axum's ListenerExt::tap_io, which
+// runs on each accepted TcpStream; socket2 is already in Cargo.lock through
+// tokio, so this adds a direct dependency and no new crate.
+var dsgb10HalfOpenEdits = []struct{ path, pinned, reviewed string }{
+	{dsgb10FrontendManifest,
+		"tokio = { version = \"1\", features = [\"rt-multi-thread\", \"macros\", \"net\", \"io-util\", \"sync\", \"time\", \"signal\", \"fs\"] }\n",
+		"tokio = { version = \"1\", features = [\"rt-multi-thread\", \"macros\", \"net\", \"io-util\", \"sync\", \"time\", \"signal\", \"fs\"] }\n" + dsgb10Socket2},
+	{dsgb10FrontendMain,
+		"use dsfront::server::{router, App, ServerConfig};\n",
+		"use dsfront::server::{router, App, ServerConfig};\n    use axum::serve::ListenerExt;\n"},
+	{dsgb10FrontendMain,
+		"axum::serve(l, routes.clone())",
+		"axum::serve(l.tap_io(tune_client), routes.clone())"},
+	{dsgb10FrontendMain,
+		"/// 0.0.0.0, ::, and :: with 0.0.0.0 mapped into it: every address of the box\n",
+		dsgb10ClientTuning + "/// 0.0.0.0, ::, and :: with 0.0.0.0 mapped into it: every address of the box\n"},
+	{dsgb10FrontendMain,
+		"#[cfg(test)]\nmod tests {",
+		dsgb10HalfOpenTest + "#[cfg(test)]\nmod tests {"},
+}
+
+// dsgb10HalfOpen applies the client socket tuning to the 22a39ac2 layout. Each
+// pinned block must occur exactly once, or the source is rejected. The 2.2.0
+// layout is left untouched so its baseline compile still reproduces the
+// installed package.
+func (c *configurationCollector) dsgb10HalfOpen(readSource func(string) ([]byte, error)) error {
+	content, err := readSource(dsgb10ServerSource)
+	if err != nil {
+		return layoutError(dsgb10ServerSource, err)
+	}
+	layout, err := dsgb10ServerLayoutFor(content)
+	if err != nil {
+		return layoutError(dsgb10ServerSource, err)
+	}
+	if !layout.halfOpenTuning {
+		return nil
+	}
+	for _, edit := range dsgb10HalfOpenEdits {
+		content, err := readSource(edit.path)
+		if err != nil {
+			return layoutError(edit.path, err)
+		}
+		if count := strings.Count(string(content), edit.pinned); count != 1 {
+			return layoutError(edit.path, fmt.Errorf("half-open client anchor %q occurs %d times, want 1", firstLine(edit.pinned), count))
 		}
 		at := strings.Index(string(content), edit.pinned)
 		configuration := c.configurationFile(content, edit.path)
