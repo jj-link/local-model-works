@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -34,6 +35,13 @@ type RepositoryUpdateCandidate struct {
 // CompileRepositoryUpdate checks upstream and compiles the successor package
 // without contacting devices or writing the library. The selected saved
 // manifest, not a shipped default, is the customization baseline.
+//
+// When upstream has not moved, the revision is still recompiled: a changed
+// compiler (a new reviewed source edit) is an update of its own. The compiler
+// that produced the saved package no longer exists, so the saved package is the
+// baseline of that recompile and the new compiler output replaces it whole; a
+// saved customization of the same revision is not carried. A recompile whose
+// content equals the saved package, apart from the bumped version, is Current.
 func (s *Service) CompileRepositoryUpdate(ctx context.Context, repositoryID string) (*RepositoryUpdateCandidate, error) {
 	s.updateMu.Lock()
 	defer s.updateMu.Unlock()
@@ -62,7 +70,8 @@ func (s *Service) CompileRepositoryUpdate(ctx context.Context, repositoryID stri
 	if !strings.EqualFold(currentVersion.CommitSha, status.InstalledRevision) {
 		return nil, &PackError{Code: "recipe.update_stale", Message: "saved source changed during the upstream check"}
 	}
-	if strings.EqualFold(status.InstalledRevision, status.CandidateRevision) {
+	sameRevision := strings.EqualFold(status.InstalledRevision, status.CandidateRevision)
+	current := func() (*RepositoryUpdateCandidate, error) {
 		manifest, err := Parse(previous.Manifest)
 		if err != nil {
 			return nil, err
@@ -73,6 +82,9 @@ func (s *Service) CompileRepositoryUpdate(ctx context.Context, repositoryID stri
 		}, nil
 	}
 	if s.repositoryCompilers == nil {
+		if sameRevision {
+			return current()
+		}
 		return nil, &PackError{Code: RepositoryUnsupportedCode, Message: "no deterministic repository compiler is configured"}
 	}
 	if err := os.MkdirAll(s.packageRoot, 0o755); err != nil {
@@ -106,15 +118,21 @@ func (s *Service) CompileRepositoryUpdate(ctx context.Context, repositoryID stri
 		packed, err := compiler.Compile(ctx, source, checkout, baseline)
 		return packed, tree, err
 	}
-	base, _, err := compile(status.InstalledRevision, nil)
-	if err != nil {
-		return nil, fmt.Errorf("saved source baseline: %w", err)
-	}
-	target, tree, err := compile(status.CandidateRevision, &previous)
+	saved, err := ReadLayout(filepath.Join(s.packageRoot, strings.TrimPrefix(previous.Digest, "sha256:")))
 	if err != nil {
 		return nil, err
 	}
-	saved, err := ReadLayout(filepath.Join(s.packageRoot, strings.TrimPrefix(previous.Digest, "sha256:")))
+	base := saved
+	if !sameRevision {
+		if base, _, err = compile(status.InstalledRevision, nil); err != nil {
+			return nil, fmt.Errorf("saved source baseline: %w", err)
+		}
+	}
+	target, tree, err := compile(status.CandidateRevision, &previous)
+	var unsupported *PackError
+	if sameRevision && errors.As(err, &unsupported) && unsupported.Code == RepositoryUnsupportedCode {
+		return current()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -132,6 +150,15 @@ func (s *Service) CompileRepositoryUpdate(ctx context.Context, repositoryID stri
 	if err != nil {
 		return nil, err
 	}
+	if sameRevision {
+		unchanged, err := samePackageContent(packed, saved)
+		if err != nil {
+			return nil, err
+		}
+		if unchanged {
+			return current()
+		}
+	}
 	manifest, vds, err := s.validator.ValidateStrict(packed.ConfigJSON)
 	if err != nil {
 		return nil, err
@@ -147,6 +174,35 @@ func (s *Service) CompileRepositoryUpdate(ctx context.Context, repositoryID stri
 		source: RecipeSource{Type: "git", Remote: repository.SourceUrl,
 			Path: repository.SourcePath, Revision: status.CandidateRevision, Tree: tree, TrackingRef: repository.TrackingRef},
 	}, nil
+}
+
+// samePackageContent reports whether a same-revision recompile reproduces the
+// saved package. The compiler bumps the version of every recompile, and an
+// installed package carries compiler annotations that a re-packed update does
+// not, so neither the version nor the digest decides it: the manifest without
+// its version and the asset bytes do.
+func samePackageContent(compiled, saved *PackResult) (bool, error) {
+	documents := [2]map[string]any{}
+	for i, raw := range [][]byte{compiled.ConfigJSON, saved.ConfigJSON} {
+		if err := json.Unmarshal(raw, &documents[i]); err != nil {
+			return false, err
+		}
+		if metadata, ok := documents[i]["metadata"].(map[string]any); ok {
+			delete(metadata, "version")
+		}
+	}
+	if !reflect.DeepEqual(documents[0], documents[1]) {
+		return false, nil
+	}
+	compiledAssets, err := updatePackageAssets(compiled)
+	if err != nil {
+		return false, err
+	}
+	savedAssets, err := updatePackageAssets(saved)
+	if err != nil {
+		return false, err
+	}
+	return reflect.DeepEqual(compiledAssets, savedAssets), nil
 }
 
 // SaveRepositoryUpdate stores the compiled candidate and selects it as the
