@@ -31,6 +31,103 @@ func dsgb10Fixture(name string) ([]byte, error) {
 	return os.ReadFile(filepath.Join("testdata", dsgb10Family, name))
 }
 
+// dsgb10LegacyFamily is the same procedure at the revision 2.2.0 was compiled
+// from. Its server.rs has the 16-image layout.
+const dsgb10LegacyFamily = "deepseek-v41-flash-dsgb10-spark-tp4-f2117916"
+
+func dsgb10LegacySource(t *testing.T) recipe.RepositorySource {
+	t.Helper()
+	source := dsgb10Source(t)
+	source.CommitSHA = "f2117916f2a4cac0f79fa41680ebd39bf5d42b51"
+	return source
+}
+
+func dsgb10LegacyFixture(name string) ([]byte, error) {
+	return os.ReadFile(filepath.Join("testdata", dsgb10LegacyFamily, name))
+}
+
+// dsgb10SavedManifest is the manifest the controller installed as 2.2.0 from
+// f2117916, read from its library before this compiler changed.
+func dsgb10SavedManifest(t *testing.T) (*recipe.Manifest, []byte) {
+	t.Helper()
+	document, err := dsgb10LegacyFixture("saved-manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := recipe.Parse(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return manifest, document
+}
+
+// TestDSGB10CompilesUpdateAcrossRevisions is the compile CompileRepositoryUpdate
+// runs: the installed revision as the saved-override baseline, then the target,
+// both with this compiler. The baseline must reproduce the installed 2.2.0
+// manifest, or preserveSavedPackage reads the old layout as a saved change.
+func TestDSGB10CompilesUpdateAcrossRevisions(t *testing.T) {
+	installed := dsgb10LegacySource(t)
+	compiler, ok := NewRegistry(mustValidator(t)).LookupUpstream(installed)
+	if !ok {
+		t.Fatal("pico-dgx-ds4 four-Spark procedure is unsupported")
+	}
+	base, err := compiler.CompileRetained(context.Background(), installed, dsgb10LegacyFixture, nil)
+	if err != nil {
+		t.Fatalf("compile installed revision %s: %v", installed.CommitSHA, err)
+	}
+	saved, savedDocumentRaw := dsgb10SavedManifest(t)
+	baseManifest, err := recipe.Parse(base.ConfigJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(baseManifest.Workloads) != 1 || len(saved.Workloads) != 1 {
+		t.Fatalf("baseline and saved manifests must have one workload: %d and %d", len(baseManifest.Workloads), len(saved.Workloads))
+	}
+	if !reflect.DeepEqual(baseManifest.Workloads[0].Upstream.Configuration, saved.Workloads[0].Upstream.Configuration) {
+		t.Fatal("the installed revision compiles to different source edits than the saved 2.2.0 package")
+	}
+	if !reflect.DeepEqual(baseManifest.Parameters, saved.Parameters) ||
+		!reflect.DeepEqual(baseManifest.Workloads[0].Env, saved.Workloads[0].Env) {
+		t.Fatal("the installed revision compiles to different settings than the saved 2.2.0 package")
+	}
+	// The update overwrites provenance, version and the authored description;
+	// every other field must match, or preserveSavedPackage reads it as an
+	// operator customization.
+	normalized := func(raw []byte) map[string]any {
+		t.Helper()
+		var document map[string]any
+		if err := json.Unmarshal(raw, &document); err != nil {
+			t.Fatal(err)
+		}
+		metadata := document["metadata"].(map[string]any)
+		for _, key := range []string{"version", "description", "source"} {
+			delete(metadata, key)
+		}
+		return document
+	}
+	if baseDocument, savedDocument := normalized(base.ConfigJSON), normalized(savedDocumentRaw); !reflect.DeepEqual(baseDocument, savedDocument) {
+		t.Fatal("the installed revision compiles to a manifest that differs from the saved 2.2.0 package beyond provenance, version and description")
+	}
+	if len(saved.Workloads[0].Upstream.Configuration[2].Edits) != 7 {
+		t.Fatalf("the saved 2.2.0 server.rs has %d edits, want 7", len(saved.Workloads[0].Upstream.Configuration[2].Edits))
+	}
+	previous := &recipe.RecipeDetail{Recipe: recipe.Recipe{Version: saved.Metadata.Version}}
+	target, err := compiler.CompileRetained(context.Background(), dsgb10Source(t), dsgb10Fixture, previous)
+	if err != nil {
+		t.Fatalf("compile target revision: %v", err)
+	}
+	targetManifest, err := recipe.Parse(target.ConfigJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if targetManifest.Metadata.Version != "2.3.0" || targetManifest.Metadata.Source.Revision != "22a39ac236d497d0465cfcfebeff11f02b76818f" {
+		t.Fatalf("target is %s at %s, want 2.3.0 at 22a39ac2", targetManifest.Metadata.Version, targetManifest.Metadata.Source.Revision)
+	}
+	if len(targetManifest.Workloads[0].Upstream.Configuration[2].Edits) != 5 {
+		t.Fatalf("the target server.rs has %d edits, want 5", len(targetManifest.Workloads[0].Upstream.Configuration[2].Edits))
+	}
+}
+
 func TestDSGB10PinnedCompiler(t *testing.T) {
 	source := dsgb10Source(t)
 	registry := NewRegistry(mustValidator(t))
@@ -185,12 +282,13 @@ func TestDSGB10PinnedCompiler(t *testing.T) {
 				t.Fatalf("%s lacks the edit %q", upstream.Configuration[i].Path, snippet)
 			}
 		}
-		// Replacements are the non-streaming answer and the image reuse edits;
-		// every other edit inserts.
+		// Replacements are the non-streaming answer, the layout's start_images
+		// and the image reuse edits; every other edit inserts.
 		reviewed := map[string]string{dsgb10NonStreaming: dsgb10ReviewedNonStreaming}
 		wantReplaced := 0
 		if upstream.Configuration[i].Path == dsgb10ServerSource {
-			wantReplaced++
+			reviewed[dsgb10StartImages] = dsgb10ReviewedStartImages
+			wantReplaced = 2
 		}
 		for _, edit := range dsgb10ImageReuseEdits {
 			if edit.path == upstream.Configuration[i].Path {

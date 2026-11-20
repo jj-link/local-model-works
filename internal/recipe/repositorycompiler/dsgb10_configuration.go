@@ -75,6 +75,38 @@ const (
 	dsgb10ServerSource = "frontend/src/server.rs"
 )
 
+// dsgb10ServerLayout is one pinned shape of dsfront's server.rs and the
+// reviewed edits that match it. A recipe update compiles the installed
+// revision and the target with this compiler, so both shapes must compile.
+type dsgb10ServerLayout struct {
+	startImages          string
+	startImagesReviewed  string
+	nonStreamingReviewed string
+	keepNewestImages     bool
+}
+
+// dsgb10ServerLayouts are the pinned shapes, newest first: 22a39ac2's rewritten
+// vision path, then f2117916's 2.2.0 path.
+var dsgb10ServerLayouts = []dsgb10ServerLayout{
+	{dsgb10StartImages, dsgb10ReviewedStartImages, dsgb10ReviewedNonStreaming, false},
+	{dsgb10StartImagesLegacy, dsgb10ReviewedStartImagesLegacy, dsgb10ReviewedNonStreamingLegacy, true},
+}
+
+// dsgb10ServerLayoutFor selects the one layout whose start_images occurs
+// exactly once in content. A pinned shape that occurs more than once, or no
+// shape at all, is a changed source and is rejected.
+func dsgb10ServerLayoutFor(content []byte) (dsgb10ServerLayout, error) {
+	for _, layout := range dsgb10ServerLayouts {
+		switch count := strings.Count(string(content), layout.startImages); {
+		case count == 1:
+			return layout, nil
+		case count > 1:
+			return dsgb10ServerLayout{}, fmt.Errorf("image reuse block %q occurs %d times, want 1", firstLine(layout.startImages), count)
+		}
+	}
+	return dsgb10ServerLayout{}, fmt.Errorf("image reuse block %q occurs 0 times, want 1", firstLine(dsgb10ServerLayouts[0].startImages))
+}
+
 // dsgb10GateCounter is inserted before gate.rs's State: the process-wide count
 // of streamed tokens, the last 5 seconds of them, and the rate over those.
 const dsgb10GateCounter = `/// LMW: tokens the engine streamed since the start, for live serving telemetry.
@@ -309,9 +341,14 @@ const dsgb10ReviewedNonStreaming = `    // non-streaming
 `
 
 // dsgb10CancelOrphans replaces dsfront's non-streaming answer with the reviewed
-// one. The pinned block must occur exactly once, or the source is rejected.
+// one that matches the pinned server.rs layout. The pinned block must occur
+// exactly once, or the source is rejected.
 func (c *configurationCollector) dsgb10CancelOrphans(readSource func(string) ([]byte, error)) error {
 	content, err := readSource(dsgb10ServerSource)
+	if err != nil {
+		return layoutError(dsgb10ServerSource, err)
+	}
+	layout, err := dsgb10ServerLayoutFor(content)
 	if err != nil {
 		return layoutError(dsgb10ServerSource, err)
 	}
@@ -321,9 +358,27 @@ func (c *configurationCollector) dsgb10CancelOrphans(readSource func(string) ([]
 	at := strings.Index(string(content), dsgb10NonStreaming)
 	configuration := c.configurationFile(content, dsgb10ServerSource)
 	configuration.Edits = append(configuration.Edits, sourceconfig.Edit{
-		Start: at, End: at + len(dsgb10NonStreaming), Template: dsgb10ReviewedNonStreaming, Format: "literal",
+		Start: at, End: at + len(dsgb10NonStreaming), Template: layout.nonStreamingReviewed, Format: "literal",
 	})
 	return nil
+}
+
+// dsgb10ImageWindow inserts the newest-images trim into the 2.2.0 layout, which
+// upstream limited to 16 images. The 22a39ac2 layout needs no trim: upstream
+// accepts 100 images and enforces its own 40,000-row cap.
+func (c *configurationCollector) dsgb10ImageWindow(readSource func(string) ([]byte, error)) error {
+	content, err := readSource(dsgb10ServerSource)
+	if err != nil {
+		return layoutError(dsgb10ServerSource, err)
+	}
+	layout, err := dsgb10ServerLayoutFor(content)
+	if err != nil {
+		return layoutError(dsgb10ServerSource, err)
+	}
+	if !layout.keepNewestImages {
+		return nil
+	}
+	return c.dsgb10ImageWindowLegacy(readSource)
 }
 
 // dsgb10SessionSource is dsfront's session table, which matches a request to
@@ -671,7 +726,6 @@ var dsgb10ImageReuseEdits = []struct{ path, pinned, reviewed string }{
 	{dsgb10SessionSource, "    pub fn finish(&mut self, session_id: u64, prompt_text: &str, prompt_ids: &[u32], generated: &[u32], tok: &Tokenizer) {\n" +
 		"        let Some(s) = self.sessions.get_mut(&session_id) else { return };\n", dsgb10SessionFinish},
 	{dsgb10SessionSource, "        s.prompt_len = prompt_text.len();\n", "        s.prompt_len = prompt_text.len();\n        s.images = images;\n"},
-	{dsgb10ServerSource, dsgb10StartImages, dsgb10ReviewedStartImages},
 	{dsgb10ServeSource, "  std::vector<int32_t> hist;   // the tokens whose state the session holds: positions [0, size)\n",
 		"  std::vector<int32_t> hist;   // the tokens whose state the session holds: positions [0, size)\n" +
 			"  std::vector<fe::ImageSpan> spans;  // LMW: the image spans of hist's last prompt (none: a kept session's)\n"},
@@ -684,9 +738,23 @@ var dsgb10ImageReuseEdits = []struct{ path, pinned, reviewed string }{
 	{dsgb10ServeSource, dsgb10SendImages, dsgb10ReviewedSendImages},
 }
 
-// dsgb10ImageReuse applies dsgb10ImageReuseEdits. Each pinned block must occur
-// exactly once in its pinned file, or the source is rejected.
+// dsgb10ImageReuse applies the image-session reuse edits that match the pinned
+// server.rs layout. Each pinned block must occur exactly once in its pinned
+// file, or the source is rejected.
 func (c *configurationCollector) dsgb10ImageReuse(readSource func(string) ([]byte, error)) error {
+	content, err := readSource(dsgb10ServerSource)
+	if err != nil {
+		return layoutError(dsgb10ServerSource, err)
+	}
+	layout, err := dsgb10ServerLayoutFor(content)
+	if err != nil {
+		return layoutError(dsgb10ServerSource, err)
+	}
+	at := strings.Index(string(content), layout.startImages)
+	configuration := c.configurationFile(content, dsgb10ServerSource)
+	configuration.Edits = append(configuration.Edits, sourceconfig.Edit{
+		Start: at, End: at + len(layout.startImages), Template: layout.startImagesReviewed, Format: "literal",
+	})
 	for _, edit := range dsgb10ImageReuseEdits {
 		content, err := readSource(edit.path)
 		if err != nil {

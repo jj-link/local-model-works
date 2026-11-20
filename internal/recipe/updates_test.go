@@ -56,6 +56,33 @@ func TestUpdatePackagePreservesSavedConfigurationAndAssets(t *testing.T) {
 	}
 }
 
+func TestUpdateDescriptionFollowsNewSource(t *testing.T) {
+	base := `{"apiVersion":"localmodelworks/v1alpha1","kind":"Recipe","metadata":{"name":"described","version":"1","description":"old source text","source":{"url":"https://github.com/example/update","path":".","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},"workloads":[]}`
+	saved := base
+	target := strings.Replace(base, `"description":"old source text"`, `"description":"new source text"`, 1)
+	target = strings.Replace(target, `"version":"1"`, `"version":"2"`, 1)
+	target = strings.Replace(target, strings.Repeat("a", 40), strings.Repeat("b", 40), 1)
+	pack := func(document string) *PackResult {
+		t.Helper()
+		result, err := PackManifest([]byte(document), nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	merged, err := preserveSavedPackage(context.Background(), t.TempDir(), pack(base), pack(saved), pack(target))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := Parse(merged.ConfigJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Metadata.Description != "new source text" || manifest.Metadata.Version != "2" {
+		t.Fatalf("update kept the old description or version: %+v", manifest.Metadata)
+	}
+}
+
 func TestUpdateRetainsNamedSettingsWhenUpstreamAddsAndReordersParameters(t *testing.T) {
 	base := `{"apiVersion":"localmodelworks/v1alpha1","kind":"Recipe","metadata":{"name":"settings","version":"1"},"parameters":[{"name":"port","type":"int","default":8000},{"name":"context","type":"int","default":4096}],"workloads":[]}`
 	saved := strings.Replace(base, `"default":8000`, `"default":9000`, 1)

@@ -301,7 +301,9 @@ func preserveSavedPackage(ctx context.Context, staging string, base, saved, targ
 			return nil, err
 		}
 	}
-	// Provenance and version belong to the newly compiled immutable source.
+	// Provenance, version and the authored description belong to the newly
+	// compiled immutable source. A description that differs only because the
+	// recipe text changed must not be kept as a saved customization.
 	targetMetadata, ok := targetDoc["metadata"].(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("compiled recipe has no metadata")
@@ -311,6 +313,7 @@ func preserveSavedPackage(ctx context.Context, staging string, base, saved, targ
 		return nil, err
 	}
 	version := targetMetadata["version"]
+	description, hasDescription := targetMetadata["description"]
 	value, err := preserveSavedValue(ctx, staging, baseDoc, savedDoc, targetDoc)
 	if err != nil {
 		return nil, err
@@ -325,6 +328,11 @@ func preserveSavedPackage(ctx context.Context, staging string, base, saved, targ
 		return nil, err
 	}
 	metadata["source"], metadata["version"] = immutableSource, version
+	if hasDescription {
+		metadata["description"] = description
+	} else {
+		delete(metadata, "description")
+	}
 	document, err := json.Marshal(merged)
 	if err != nil {
 		return nil, err
