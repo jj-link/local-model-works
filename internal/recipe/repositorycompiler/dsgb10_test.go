@@ -120,11 +120,18 @@ func TestDSGB10CompilesUpdateAcrossRevisions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if targetManifest.Metadata.Version != "2.3.0" || targetManifest.Metadata.Source.Revision != "22a39ac236d497d0465cfcfebeff11f02b76818f" {
-		t.Fatalf("target is %s at %s, want 2.3.0 at 22a39ac2", targetManifest.Metadata.Version, targetManifest.Metadata.Source.Revision)
+	if targetManifest.Metadata.Version != "2.3.2" || targetManifest.Metadata.Source.Revision != "22a39ac236d497d0465cfcfebeff11f02b76818f" {
+		t.Fatalf("target is %s at %s, want 2.3.2 at 22a39ac2", targetManifest.Metadata.Version, targetManifest.Metadata.Source.Revision)
 	}
-	if len(targetManifest.Workloads[0].Upstream.Configuration[2].Edits) != 5 {
-		t.Fatalf("the target server.rs has %d edits, want 5", len(targetManifest.Workloads[0].Upstream.Configuration[2].Edits))
+	targetConfiguration := targetManifest.Workloads[0].Upstream.Configuration
+	if len(targetConfiguration[2].Edits) != 5 {
+		t.Fatalf("the target server.rs has %d edits, want 5", len(targetConfiguration[2].Edits))
+	}
+	if len(targetConfiguration) != 7 || targetConfiguration[5].Path != dsgb10FrontendManifest || targetConfiguration[6].Path != dsgb10FrontendMain {
+		t.Fatalf("the target must tune accepted client sockets: %+v", targetConfiguration)
+	}
+	if len(baseManifest.Workloads[0].Upstream.Configuration) != 5 {
+		t.Fatalf("the installed 2.2.0 baseline must not gain the new edits: %+v", baseManifest.Workloads[0].Upstream.Configuration)
 	}
 }
 
@@ -207,11 +214,13 @@ func TestDSGB10PinnedCompiler(t *testing.T) {
 	}
 	// The reviewed edits remove upstream's key-file requirement, add the
 	// front-end's live token counter, cancel abandoned non-streaming requests,
-	// reuse kept sessions for requests with images and make an ending request
-	// pause its batch, and nothing else.
-	if len(upstream.Configuration) != 5 || upstream.Configuration[0].Path != "engine/server/service.sh" ||
+	// reuse kept sessions for requests with images, make an ending request
+	// pause its batch, and tune the accepted client sockets against half-open
+	// connections, and nothing else.
+	if len(upstream.Configuration) != 7 || upstream.Configuration[0].Path != "engine/server/service.sh" ||
 		upstream.Configuration[1].Path != dsgb10GateSource || upstream.Configuration[2].Path != dsgb10ServerSource ||
-		upstream.Configuration[3].Path != dsgb10ServeSource || upstream.Configuration[4].Path != dsgb10SessionSource {
+		upstream.Configuration[3].Path != dsgb10ServeSource || upstream.Configuration[4].Path != dsgb10SessionSource ||
+		upstream.Configuration[5].Path != dsgb10FrontendManifest || upstream.Configuration[6].Path != dsgb10FrontendMain {
 		t.Fatalf("unexpected source configuration: %+v", upstream.Configuration)
 	}
 	original, err := dsgb10Fixture("engine/server/service.sh")
@@ -313,6 +322,27 @@ func TestDSGB10PinnedCompiler(t *testing.T) {
 			t.Fatalf("%s changed more than the reviewed edits", upstream.Configuration[i].Path)
 		}
 	}
+	// The listener sets TCP_USER_TIMEOUT and keepalive on every accepted socket,
+	// so a client that vanishes without a FIN or RST cancels its request in
+	// about 30 s instead of at the kernel's retransmission limit.
+	for i, want := range map[int][]string{
+		5: {dsgb10Socket2},
+		6: {"    use axum::serve::ListenerExt;\n", "axum::serve(l.tap_io(tune_client), routes.clone())", dsgb10ClientTuning, dsgb10HalfOpenTest},
+	} {
+		original, err := dsgb10Fixture(upstream.Configuration[i].Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		patched, err := sourceconfig.Apply(original, resolved[i].Edits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, snippet := range want {
+			if !strings.Contains(string(patched), snippet) {
+				t.Fatalf("%s lacks the half-open client edit %q", upstream.Configuration[i].Path, firstLine(snippet))
+			}
+		}
+	}
 	// The engine: a request that ends pauses its batch, and sessions with
 	// images are reused only up to their first image span that differs.
 	original, err = dsgb10Fixture(dsgb10ServeSource)
@@ -354,6 +384,9 @@ func TestDSGB10RejectsChangedLifecycle(t *testing.T) {
 		"session matching changed":  {"frontend/src/session.rs", "let n = common_prefix(text.as_bytes(), s.text.as_bytes());", "let n = common_prefix(s.text.as_bytes(), text.as_bytes());"},
 		"engine prefix changed":     {"engine/server/serve.cpp", "std::min(lcp(src->hist, prompt), n - 1)", "std::min(lcp(prompt, src->hist), n - 1)"},
 		"image start changed":       {"frontend/src/server.rs", "session {session_id} (not kept)", "session {session_id}"},
+		"listener tap removed":      {"frontend/src/main.rs", "axum::serve(l, routes.clone())", "axum::serve(l, router.clone())"},
+		"socket2 dependency moved":  {"frontend/Cargo.toml", `"rt-multi-thread", "macros"`, `"rt-multi-thread", "macros", "rt"`},
+		"client tuning moved":       {"frontend/src/main.rs", "/// 0.0.0.0, ::, and :: with 0.0.0.0 mapped into it: every address of the box", "/// every address of the box"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			source := dsgb10Source(t)

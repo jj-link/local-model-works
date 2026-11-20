@@ -2,7 +2,7 @@ apiVersion: localmodelworks/v1alpha1
 kind: Recipe
 metadata:
   name: deepseek-v41-flash-dsgb10-spark-tp4
-  version: 2.3.0
+  version: 2.3.2
   model: DeepSeek-V4.1-Flash-1017
   engine: dsgb10
   description: >-
@@ -26,9 +26,11 @@ metadata:
     on the head out of band; while it is unreachable, image and video requests
     answer 503 and text requests are unaffected. Upstream accepts at most 100
     images and 40,000 image rows per request; LMW reuses an image
-    conversation's session up to its first changed image. Stop ends the
-    supervisor, which stops every rank. Port 8888 conflicts with other cluster
-    servers.
+    conversation's session up to its first changed image. Reviewed socket
+    timeouts cancel a client that vanishes without closing its connection
+    within about 30 s instead of at the kernel's retransmission limit. Stop
+    ends the supervisor, which stops every rank. Port 8888 conflicts with
+    other cluster servers.
   # Upstream: MIT (pico-dgx-ds4, a fork of blaesus/dsgx10); retain LICENSE and NOTICE.
   license: MIT
   source:
