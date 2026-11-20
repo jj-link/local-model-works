@@ -199,6 +199,87 @@ func TestUpstreamStatusOwnsStartAndProvesStop(t *testing.T) {
 	}
 }
 
+// TestUpstreamStatusSuccessorSupersedesStoppedPredecessor: a status-observed
+// installation declares no container names, so a successor's start must revoke
+// the stopped predecessor of the same installation itself. Otherwise both stay
+// current and the next revision's source preparation has two predecessors.
+func TestUpstreamStatusSuccessorSupersedesStoppedPredecessor(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	rt := upstreamTestWrapper(t, &upstreamTestRuntime{}, root)
+	create := func(revision string) *upstreamRecord {
+		t.Helper()
+		spec := upstreamStatusTestSpec()
+		spec.Name += "-" + revision[:1]
+		spec.Upstream.Revision = revision
+		id, err := rt.Create(ctx, spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := rt.records[id]
+		// The source evidence a completed checkout leaves in its workspace.
+		if err := writeUpstreamJSON(filepath.Join(rec.Workspace, "source-state.json"), map[string]string{}); err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	started := func(rec *upstreamRecord) {
+		t.Helper()
+		dir := filepath.Join(root, "upstream", rec.ID, "job-"+strings.Repeat("0", 32))
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeUpstreamJSON(filepath.Join(dir, "status.json"), upstreamStatus{Phase: "start", Done: true}); err != nil {
+			t.Fatal(err)
+		}
+		rec.Job = &upstreamJob{Dir: dir, Operation: "start"}
+		if err := rt.save(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old, running := create(strings.Repeat("a", 40)), create(strings.Repeat("b", 40))
+	started(old)
+	old.Stopped = true
+	if err := rt.save(old); err != nil {
+		t.Fatal(err)
+	}
+	next := upstreamStatusTestSpec()
+	next.Upstream.Revision = strings.Repeat("c", 40)
+	if _, err := rt.sourcePredecessor(next); err == nil || !strings.Contains(err.Error(), "upstream.source_predecessor_ambiguous") {
+		t.Fatalf("two current installations must be ambiguous before the successor starts: %v", err)
+	}
+
+	rt.mu.Lock()
+	err := rt.acquire(running, nil)
+	rt.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloaded := upstreamTestWrapper(t, &upstreamTestRuntime{}, root)
+	if !reloaded.records[old.ID].Superseded || reloaded.records[running.ID].Superseded {
+		t.Fatalf("the successor's start must durably revoke only the stopped predecessor: old %v, running %v",
+			reloaded.records[old.ID].Superseded, reloaded.records[running.ID].Superseded)
+	}
+	predecessor, err := reloaded.sourcePredecessor(next)
+	if err != nil || predecessor == nil || predecessor.ID != running.ID {
+		t.Fatalf("the next revision's predecessor = %+v, %v, want the running installation", predecessor, err)
+	}
+
+	// A predecessor whose start succeeded and was never stopped keeps its
+	// authority: the worker's status query decides whether it still serves.
+	started(running)
+	third := create(strings.Repeat("d", 40))
+	rt.mu.Lock()
+	err = rt.acquire(third, nil)
+	rt.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if running.Superseded {
+		t.Fatal("a started, unstopped installation was revoked by a successor's start")
+	}
+}
+
 func TestUpstreamPlacementHolderRunsNothing(t *testing.T) {
 	ctx := context.Background()
 	base := &upstreamTestRuntime{containers: make(map[string]ContainerInfo)}

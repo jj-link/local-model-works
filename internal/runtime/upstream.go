@@ -445,9 +445,19 @@ func upstreamNamesOverlap(a, b *upstreamRecord) bool {
 // durably BEFORE granting the successor anything. A partial write therefore
 // leaves unowned evidence, never two destructive owners. Do not roll back these
 // revocations on launch failure: the next start must pass preflight again.
+//
+// A status-observed installation declares no container names, so nothing
+// overlaps it; its predecessors are the records of the same installation
+// (source, rank and names). Those are revoked only while they own nothing that
+// still runs: no live job, not armed, and no successful start that was not
+// stopped. A started predecessor keeps its authority, and the worker's status
+// query refuses this start while that service runs.
 func (r *upstreamRuntime) acquire(rec *upstreamRecord, before map[string]string) error {
 	for _, other := range r.records {
-		if other.ID == rec.ID || other.Superseded || !upstreamNamesOverlap(rec, other) {
+		if other.ID == rec.ID || other.Superseded {
+			continue
+		}
+		if !upstreamNamesOverlap(rec, other) && !r.settledPredecessor(rec, other) {
 			continue
 		}
 		other.Superseded, other.Armed = true, false
@@ -466,6 +476,11 @@ func (r *upstreamRuntime) acquire(rec *upstreamRecord, before map[string]string)
 		return errors.Join(err, r.save(rec))
 	}
 	return nil
+}
+
+func (r *upstreamRuntime) settledPredecessor(rec, other *upstreamRecord) bool {
+	return len(rec.Spec.Upstream.Containers)+len(rec.Spec.Upstream.AuxiliaryContainers) == 0 && sameUpstreamInstallation(&rec.Spec, &other.Spec) &&
+		!r.jobAlive(other) && !other.Armed && !r.startedService(other)
 }
 
 // preflight never stops/removes a container. A start may reuse a stopped
