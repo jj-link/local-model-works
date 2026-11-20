@@ -22,11 +22,11 @@ func dsgb10Source(t *testing.T) recipe.RepositorySource {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return recipe.RepositorySource{URL: DSGB10RepositoryURL, Path: DSGB10SourcePath, CommitSHA: "22a39ac236d497d0465cfcfebeff11f02b76818f", RepositoryID: id}
+	return recipe.RepositorySource{URL: DSGB10RepositoryURL, Path: DSGB10SourcePath, CommitSHA: "79e83a7462cd6cbad55f8abe1056ed5a49d80525", RepositoryID: id}
 }
 
-// The fixture mirrors the pinned source directory; LICENSE and NOTICE come
-// from the repository root.
+// The fixture mirrors the pinned source directory at 79e83a74; LICENSE and
+// NOTICE come from the repository root.
 func dsgb10Fixture(name string) ([]byte, error) {
 	return os.ReadFile(filepath.Join("testdata", dsgb10Family, name))
 }
@@ -46,11 +46,32 @@ func dsgb10LegacyFixture(name string) ([]byte, error) {
 	return os.ReadFile(filepath.Join("testdata", dsgb10LegacyFamily, name))
 }
 
-// dsgb10SavedManifest is the manifest the controller installed as 2.2.0 from
-// f2117916, read from its library before this compiler changed.
-func dsgb10SavedManifest(t *testing.T) (*recipe.Manifest, []byte) {
+// dsgb10V231Family holds what differs at 3a862a4f, where 2.3.1 was compiled
+// from: serve.cpp before 147a984a's DSGB10_END_EARLY. Every other file of the
+// source directory is the same bytes as at 79e83a74.
+const dsgb10V231Family = "deepseek-v41-flash-dsgb10-spark-tp4-3a862a4f"
+
+func dsgb10V231Source(t *testing.T) recipe.RepositorySource {
 	t.Helper()
-	document, err := dsgb10LegacyFixture("saved-manifest.json")
+	source := dsgb10Source(t)
+	source.CommitSHA = "3a862a4fdc373c04cb69c9d3a50e91833be06f7e"
+	return source
+}
+
+func dsgb10V231Fixture(name string) ([]byte, error) {
+	content, err := os.ReadFile(filepath.Join("testdata", dsgb10V231Family, name))
+	if errors.Is(err, os.ErrNotExist) {
+		return dsgb10Fixture(name)
+	}
+	return content, err
+}
+
+// dsgb10SavedManifest is a manifest the controller installed, read from its
+// library before this compiler changed: 2.2.0 from f2117916 or 2.3.1 from
+// 3a862a4f.
+func dsgb10SavedManifest(t *testing.T, family string) (*recipe.Manifest, []byte) {
+	t.Helper()
+	document, err := os.ReadFile(filepath.Join("testdata", family, "saved-manifest.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,22 +82,23 @@ func dsgb10SavedManifest(t *testing.T) (*recipe.Manifest, []byte) {
 	return manifest, document
 }
 
-// TestDSGB10CompilesUpdateAcrossRevisions is the compile CompileRepositoryUpdate
-// runs: the installed revision as the saved-override baseline, then the target,
-// both with this compiler. The baseline must reproduce the installed 2.2.0
-// manifest, or preserveSavedPackage reads the old layout as a saved change.
-func TestDSGB10CompilesUpdateAcrossRevisions(t *testing.T) {
-	installed := dsgb10LegacySource(t)
+// dsgb10CompileUpdate is the compile CompileRepositoryUpdate runs: the
+// installed revision as the saved-override baseline, then the target, both
+// with this compiler. The baseline must reproduce the installed manifest, or
+// preserveSavedPackage reads the old layout as a saved change. It returns the
+// baseline's and the target's source configuration.
+func dsgb10CompileUpdate(t *testing.T, installed recipe.RepositorySource, installedFixture func(string) ([]byte, error), savedFamily string) (base, target []sourceconfig.File) {
+	t.Helper()
 	compiler, ok := NewRegistry(mustValidator(t)).LookupUpstream(installed)
 	if !ok {
 		t.Fatal("pico-dgx-ds4 four-Spark procedure is unsupported")
 	}
-	base, err := compiler.CompileRetained(context.Background(), installed, dsgb10LegacyFixture, nil)
+	basePack, err := compiler.CompileRetained(context.Background(), installed, installedFixture, nil)
 	if err != nil {
 		t.Fatalf("compile installed revision %s: %v", installed.CommitSHA, err)
 	}
-	saved, savedDocumentRaw := dsgb10SavedManifest(t)
-	baseManifest, err := recipe.Parse(base.ConfigJSON)
+	saved, savedDocumentRaw := dsgb10SavedManifest(t, savedFamily)
+	baseManifest, err := recipe.Parse(basePack.ConfigJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,11 +106,11 @@ func TestDSGB10CompilesUpdateAcrossRevisions(t *testing.T) {
 		t.Fatalf("baseline and saved manifests must have one workload: %d and %d", len(baseManifest.Workloads), len(saved.Workloads))
 	}
 	if !reflect.DeepEqual(baseManifest.Workloads[0].Upstream.Configuration, saved.Workloads[0].Upstream.Configuration) {
-		t.Fatal("the installed revision compiles to different source edits than the saved 2.2.0 package")
+		t.Fatalf("the installed revision compiles to different source edits than the saved %s package", saved.Metadata.Version)
 	}
 	if !reflect.DeepEqual(baseManifest.Parameters, saved.Parameters) ||
 		!reflect.DeepEqual(baseManifest.Workloads[0].Env, saved.Workloads[0].Env) {
-		t.Fatal("the installed revision compiles to different settings than the saved 2.2.0 package")
+		t.Fatalf("the installed revision compiles to different settings than the saved %s package", saved.Metadata.Version)
 	}
 	// The update overwrites provenance, version and the authored description;
 	// every other field must match, or preserveSavedPackage reads it as an
@@ -105,33 +127,60 @@ func TestDSGB10CompilesUpdateAcrossRevisions(t *testing.T) {
 		}
 		return document
 	}
-	if baseDocument, savedDocument := normalized(base.ConfigJSON), normalized(savedDocumentRaw); !reflect.DeepEqual(baseDocument, savedDocument) {
-		t.Fatal("the installed revision compiles to a manifest that differs from the saved 2.2.0 package beyond provenance, version and description")
-	}
-	if len(saved.Workloads[0].Upstream.Configuration[2].Edits) != 7 {
-		t.Fatalf("the saved 2.2.0 server.rs has %d edits, want 7", len(saved.Workloads[0].Upstream.Configuration[2].Edits))
+	if baseDocument, savedDocument := normalized(basePack.ConfigJSON), normalized(savedDocumentRaw); !reflect.DeepEqual(baseDocument, savedDocument) {
+		t.Fatalf("the installed revision compiles to a manifest that differs from the saved %s package beyond provenance, version and description", saved.Metadata.Version)
 	}
 	previous := &recipe.RecipeDetail{Recipe: recipe.Recipe{Version: saved.Metadata.Version}}
-	target, err := compiler.CompileRetained(context.Background(), dsgb10Source(t), dsgb10Fixture, previous)
+	targetPack, err := compiler.CompileRetained(context.Background(), dsgb10Source(t), dsgb10Fixture, previous)
 	if err != nil {
 		t.Fatalf("compile target revision: %v", err)
 	}
-	targetManifest, err := recipe.Parse(target.ConfigJSON)
+	targetManifest, err := recipe.Parse(targetPack.ConfigJSON)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if targetManifest.Metadata.Version != "2.3.2" || targetManifest.Metadata.Source.Revision != "22a39ac236d497d0465cfcfebeff11f02b76818f" {
-		t.Fatalf("target is %s at %s, want 2.3.2 at 22a39ac2", targetManifest.Metadata.Version, targetManifest.Metadata.Source.Revision)
+	if targetManifest.Metadata.Version != "2.3.2" || targetManifest.Metadata.Source.Revision != "79e83a7462cd6cbad55f8abe1056ed5a49d80525" {
+		t.Fatalf("target is %s at %s, want 2.3.2 at 79e83a74", targetManifest.Metadata.Version, targetManifest.Metadata.Source.Revision)
 	}
-	targetConfiguration := targetManifest.Workloads[0].Upstream.Configuration
-	if len(targetConfiguration[2].Edits) != 5 {
-		t.Fatalf("the target server.rs has %d edits, want 5", len(targetConfiguration[2].Edits))
+	target = targetManifest.Workloads[0].Upstream.Configuration
+	if len(target) != 7 || target[5].Path != dsgb10FrontendManifest || target[6].Path != dsgb10FrontendMain {
+		t.Fatalf("the target must tune accepted client sockets: %+v", target)
 	}
-	if len(targetConfiguration) != 7 || targetConfiguration[5].Path != dsgb10FrontendManifest || targetConfiguration[6].Path != dsgb10FrontendMain {
-		t.Fatalf("the target must tune accepted client sockets: %+v", targetConfiguration)
+	return baseManifest.Workloads[0].Upstream.Configuration, target
+}
+
+// TestDSGB10CompilesUpdateAcrossRevisions updates the installed 2.2.0 from
+// f2117916, whose server.rs has the 16-image layout.
+func TestDSGB10CompilesUpdateAcrossRevisions(t *testing.T) {
+	base, target := dsgb10CompileUpdate(t, dsgb10LegacySource(t), dsgb10LegacyFixture, dsgb10LegacyFamily)
+	if len(base[2].Edits) != 7 {
+		t.Fatalf("the saved 2.2.0 server.rs has %d edits, want 7", len(base[2].Edits))
 	}
-	if len(baseManifest.Workloads[0].Upstream.Configuration) != 5 {
-		t.Fatalf("the installed 2.2.0 baseline must not gain the new edits: %+v", baseManifest.Workloads[0].Upstream.Configuration)
+	if len(target[2].Edits) != 5 {
+		t.Fatalf("the target server.rs has %d edits, want 5", len(target[2].Edits))
+	}
+	if len(base) != 5 {
+		t.Fatalf("the installed 2.2.0 baseline must not gain the new edits: %+v", base)
+	}
+}
+
+// TestDSGB10CompilesUpdateFrom231 updates the installed 2.3.1 from 3a862a4f:
+// its baseline keeps the pause rule before DSGB10_END_EARLY and gains neither
+// the half-open client tuning nor the re-anchored rule.
+func TestDSGB10CompilesUpdateFrom231(t *testing.T) {
+	base, target := dsgb10CompileUpdate(t, dsgb10V231Source(t), dsgb10V231Fixture, dsgb10V231Family)
+	if len(base) != 5 {
+		t.Fatalf("the installed 2.3.1 baseline must not gain the new edits: %+v", base)
+	}
+	if base[3].Path != dsgb10ServeSource || target[3].Path != dsgb10ServeSource || len(target[3].Edits) != len(base[3].Edits) {
+		t.Fatalf("serve.cpp must keep its edits across 147a984a: baseline %+v, target %+v", base[3], target[3])
+	}
+	installed, err := dsgb10V231Fixture(dsgb10ServeSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if layout, _, err := dsgb10EngineLayoutFor(installed); err != nil || layout.pauseRule != dsgb10EngineLayouts[1].pauseRule {
+		t.Fatalf("3a862a4f's serve.cpp must select the layout before DSGB10_END_EARLY: %v", err)
 	}
 }
 
@@ -353,10 +402,11 @@ func TestDSGB10PinnedCompiler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(patched), dsgb10PauseRule) || !strings.Contains(string(patched), dsgb10PauseNote+"      "+dsgb10ReviewedPauseRule) {
+	layout := dsgb10EngineLayouts[0]
+	if strings.Contains(string(patched), layout.pauseRule) || !strings.Contains(string(patched), dsgb10PauseNote+"      "+layout.reviewedPauseRule) {
 		t.Fatal("the batch pause rule was not replaced by the reviewed one")
 	}
-	grown := len(dsgb10PauseNote) + len(dsgb10ReviewedPauseRule) - len(dsgb10PauseRule)
+	grown := len(dsgb10PauseNote) + len(layout.reviewedPauseRule) - len(layout.pauseRule)
 	for _, edit := range dsgb10ImageReuseEdits {
 		if edit.path != dsgb10ServeSource {
 			continue
@@ -380,7 +430,7 @@ func TestDSGB10RejectsChangedLifecycle(t *testing.T) {
 		"sourced dependency absent": {"engine/server/ringlock.sh", "", ""},
 		"token stream renamed":      {"frontend/src/server.rs", "EngineEvent::Tokens(t) => {\n", "EngineEvent::Tokens(tokens) => {\n"},
 		"gate status reworded":      {"frontend/src/gate.rs", `refused {}",`, `rejected {}",`},
-		"batch pause rule changed":  {"engine/server/serve.cpp", `(ends || admissible())`, `(admissible() || ends)`},
+		"batch pause rule changed":  {"engine/server/serve.cpp", `(ends || gone > 0 || admissible())`, `(admissible() || gone > 0 || ends)`},
 		"session matching changed":  {"frontend/src/session.rs", "let n = common_prefix(text.as_bytes(), s.text.as_bytes());", "let n = common_prefix(s.text.as_bytes(), text.as_bytes());"},
 		"engine prefix changed":     {"engine/server/serve.cpp", "std::min(lcp(src->hist, prompt), n - 1)", "std::min(lcp(prompt, src->hist), n - 1)"},
 		"image start changed":       {"frontend/src/server.rs", "session {session_id} (not kept)", "session {session_id}"},

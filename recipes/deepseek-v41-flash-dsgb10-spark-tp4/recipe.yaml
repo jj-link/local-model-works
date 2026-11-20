@@ -35,7 +35,7 @@ metadata:
   license: MIT
   source:
     url: https://github.com/Picom-code/pico-dgx-ds4
-    revision: "22a39ac236d497d0465cfcfebeff11f02b76818f"
+    revision: "79e83a7462cd6cbad55f8abe1056ed5a49d80525"
     path: ds41f-4xgx10-switchless
 compatibility:
   nodeCount: 4

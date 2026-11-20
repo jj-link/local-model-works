@@ -1,0 +1,482 @@
+{
+ "apiVersion": "localmodelworks/v1alpha1",
+ "artifacts": [],
+ "compatibility": {
+  "accelerator": {
+   "architectures": [
+    "sm_121"
+   ],
+   "count": 1,
+   "vendor": "nvidia"
+  },
+  "fabric": {
+   "sharedGIDIndex": true,
+   "transport": "roce"
+  },
+  "nodeCount": 4
+ },
+ "kind": "Recipe",
+ "metadata": {
+  "description": "Runs the original pinned DSGB10 engine/server/service.sh on the head of four 128 GB GB10 Sparks on one switched RoCE v2 subnet. Setup builds the CUDA engine (CMake, nvcc at /usr/local/cuda-13.0) and the Rust front-end (cargo) in the checkout. Start launches the authored supervisor, which SSHes to ranks 1-3 from the operator's fleet file, starts dsgb10_rank on every Spark and dsfront on the head, and returns once it serves. These are plain host processes, not containers: LMW observes the head through service.sh status and the other ranks only hold their placement. Weights, Engram shards, the hash map and cfmlp_cml.bin are prepared out of band at the fleet file's paths; the recipe downloads nothing. Requires cmake, nvcc and cargo on the head agent's PATH, an unlimited memlock limit for the head agent, noninteractive head-to-worker SSH, and at least 100 GiB available memory on every Spark. LMW removes upstream's API-key requirement with a reviewed source edit; port 8888 serves unauthenticated on 127.0.0.1 and the head's LMW address. dsfront always accepts image and video input and sends images to upstream's image encoder (tools/vision/vision_encoder.py) at vision_addr, which the operator runs on the head out of band; while it is unreachable, image and video requests answer 503 and text requests are unaffected. Upstream accepts at most 100 images and 40,000 image rows per request; LMW reuses an image conversation's session up to its first changed image. Stop ends the supervisor, which stops every rank. Port 8888 conflicts with other cluster servers.",
+  "engine": "dsgb10",
+  "license": "MIT",
+  "model": "DeepSeek-V4.1-Flash-1017",
+  "name": "deepseek-v41-flash-dsgb10-spark-tp4",
+  "source": {
+   "path": "ds41f-4xgx10-switchless",
+   "revision": "3a862a4fdc373c04cb69c9d3a50e91833be06f7e",
+   "url": "https://github.com/Picom-code/pico-dgx-ds4"
+  },
+  "version": "2.3.1"
+ },
+ "parameters": [
+  {
+   "description": "Upstream FLEET; absolute path on the head of the operator's fleet file, whose RANK0-RANK3 entries must name the selected Sparks in placement order (for example /home/jjlink/fleet.conf). The value is not shell-expanded, so ~ is not supported.",
+   "minLength": 1,
+   "name": "fleet_file",
+   "type": "string"
+  },
+  {
+   "description": "Absolute path on the head of the DeepSeek-V4.1-Flash-1017 checkpoint's tokenizer.json, passed to dsfront as --tokenizer. Must not contain spaces.",
+   "minLength": 1,
+   "name": "tokenizer",
+   "type": "string"
+  },
+  {
+   "description": "Absolute path of cfmlp_cml.bin (tools/stack4), identical on all four Sparks, passed to every rank as DSGB10_CF_MLP. Must not contain spaces.",
+   "minLength": 1,
+   "name": "cf_mlp",
+   "type": "string"
+  },
+  {
+   "default": "127.0.0.1:18950",
+   "description": "HOST:PORT of upstream's image encoder (tools/vision/vision_encoder.py, docs/vision.md), reachable from the head, passed to dsfront as --vision-addr. Must not contain spaces.",
+   "minLength": 1,
+   "name": "vision_addr",
+   "type": "string"
+  },
+  {
+   "description": "engine/server/service.sh: KEEP.  Unset preserves the upstream default (including computed values).",
+   "group": "Runtime",
+   "label": "Keep",
+   "name": "keep",
+   "optional": true,
+   "type": "int"
+  },
+  {
+   "description": "engine/server/service.sh: LOG_MIB.  Unset preserves the upstream default (including computed values).",
+   "group": "Runtime",
+   "label": "Log Mib",
+   "name": "log_mib",
+   "optional": true,
+   "type": "int"
+  },
+  {
+   "description": "engine/server/service.sh: READY_S. rank 0 must be listening this long after it starts (it takes ~60 s) Unset preserves the upstream default (including computed values).",
+   "group": "Runtime",
+   "label": "Ready S",
+   "name": "ready_s",
+   "optional": true,
+   "type": "int"
+  },
+  {
+   "description": "engine/server/service.sh: MAX_FAILS. more failures than this within FAIL_WINDOW s: give up, stop everything Unset preserves the upstream default (including computed values).",
+   "group": "Runtime",
+   "label": "Max Fails",
+   "name": "max_fails",
+   "optional": true,
+   "type": "int"
+  },
+  {
+   "description": "engine/server/service.sh: FAIL_WINDOW.  Unset preserves the upstream default (including computed values).",
+   "group": "Runtime",
+   "label": "Fail Window",
+   "name": "fail_window",
+   "optional": true,
+   "type": "int"
+  },
+  {
+   "description": "engine/server/service.sh: DSGB10_HOME. Consumed by the original launch procedure. Unset preserves the upstream default (including computed values).",
+   "group": "Runtime",
+   "label": "Dsgb10 Home",
+   "name": "dsgb10_home",
+   "optional": true,
+   "type": "string"
+  },
+  {
+   "description": "engine/server/service.sh: DSGB10_MOCK. Consumed by the original launch procedure. Unset preserves the upstream default (including computed values).",
+   "group": "Runtime",
+   "label": "Dsgb10 Mock",
+   "name": "dsgb10_mock",
+   "optional": true,
+   "type": "int"
+  },
+  {
+   "description": "engine/server/service.sh: DSGB10_NOTE. Consumed by the original launch procedure. Unset preserves the upstream default (including computed values).",
+   "group": "Runtime",
+   "label": "Dsgb10 Note",
+   "name": "dsgb10_note",
+   "optional": true,
+   "type": "string"
+  },
+  {
+   "description": "engine/server/service.sh: DSGB10_BIN. Consumed by the original launch procedure. Unset preserves the upstream default (including computed values).",
+   "group": "Runtime",
+   "label": "Dsgb10 Bin",
+   "name": "dsgb10_bin",
+   "optional": true,
+   "type": "string"
+  },
+  {
+   "description": "engine/server/service.sh: DSGB10_FRONT_BIN. Consumed by the original launch procedure. Unset preserves the upstream default (including computed values).",
+   "group": "Runtime",
+   "label": "Dsgb10 Front Bin",
+   "name": "dsgb10_front_bin",
+   "optional": true,
+   "type": "string"
+  },
+  {
+   "description": "engine/server/service.sh: MIN_AVAIL_GIB. Consumed by the original launch procedure. Unset preserves the upstream default (including computed values).",
+   "group": "Memory and caches",
+   "label": "Min Avail Gib",
+   "name": "min_avail_gib",
+   "optional": true,
+   "type": "float"
+  },
+  {
+   "description": "engine/server/service.sh: DSGB10_YIELD_IDLE_S. Consumed by the original launch procedure. Unset preserves the upstream default (including computed values).",
+   "group": "Runtime",
+   "label": "Dsgb10 Yield Idle S",
+   "name": "dsgb10_yield_idle_s",
+   "optional": true,
+   "type": "int"
+  },
+  {
+   "description": "engine/server/service.sh: DSGB10_HOLD_S. Consumed by the original launch procedure. Unset preserves the upstream default (including computed values).",
+   "group": "Runtime",
+   "label": "Dsgb10 Hold S",
+   "name": "dsgb10_hold_s",
+   "optional": true,
+   "type": "int"
+  },
+  {
+   "description": "engine/server/service.sh: DSGB10_KEEP_GIB. Consumed by the original launch procedure. Unset preserves the upstream default (including computed values).",
+   "group": "Memory and caches",
+   "label": "Dsgb10 Keep Gib",
+   "name": "dsgb10_keep_gib",
+   "optional": true,
+   "type": "float"
+  },
+  {
+   "description": "engine/server/service.sh: FLEET_RANK0_NAME. Consumed by the original launch procedure. Unset preserves the upstream default (including computed values).",
+   "group": "Runtime",
+   "label": "Fleet Rank0 Name",
+   "name": "fleet_rank0_name",
+   "optional": true,
+   "type": "string"
+  },
+  {
+   "description": "engine/server/service.sh: START_WAIT. Consumed by the original launch procedure. Unset preserves the upstream default (including computed values).",
+   "group": "Runtime",
+   "label": "Start Wait",
+   "name": "start_wait",
+   "optional": true,
+   "type": "int"
+  }
+ ],
+ "workloads": [
+  {
+   "env": {
+    "DSGB10_ADDR": "127.0.0.1 ${node.address}",
+    "DSGB10_BIN": "${setting.dsgb10_bin}",
+    "DSGB10_ENGINE_ARGS": "--max-ctx 524288 --slots 12 --slice 0 --setenv DSGB10_BUDGET=1 --setenv DSGB10_OEA=4,12,9 --setenv DSGB10_DRAFT1=6 --setenv DSGB10_WIDE=64 --setenv DSGB10_WIDE_COST=24,2.2,57,1.1 --draft-head4 --draft-markov8 --setenv DSGB10_HEAD4_C1=1 --setenv DSGB10_CF_MLP=${setting.cf_mlp} --setenv DSGB10_CF_ALPHA=1.0 --setenv DSGB10_CERT=1 --setenv DSGB10_RING_DIRECT=2",
+    "DSGB10_FRONT_ARGS": "--tokenizer ${setting.tokenizer} --encoding 1017 --model-name deepseek-v4.1-flash --max-tokens 65536 --vision-addr ${setting.vision_addr}",
+    "DSGB10_FRONT_BIN": "${setting.dsgb10_front_bin}",
+    "DSGB10_HOLD_S": "${setting.dsgb10_hold_s}",
+    "DSGB10_HOME": "${setting.dsgb10_home}",
+    "DSGB10_KEEP_GIB": "${setting.dsgb10_keep_gib}",
+    "DSGB10_MOCK": "${setting.dsgb10_mock}",
+    "DSGB10_NOTE": "${setting.dsgb10_note}",
+    "DSGB10_PORT": "8888",
+    "DSGB10_PROD": "1",
+    "DSGB10_YIELD_IDLE_S": "${setting.dsgb10_yield_idle_s}",
+    "FAIL_WINDOW": "${setting.fail_window}",
+    "FLEET": "${setting.fleet_file}",
+    "FLEET_RANK0_NAME": "${setting.fleet_rank0_name}",
+    "KEEP": "${setting.keep}",
+    "LOG_MIB": "${setting.log_mib}",
+    "MAX_FAILS": "${setting.max_fails}",
+    "MIN_AVAIL_GIB": "${setting.min_avail_gib}",
+    "READY_S": "${setting.ready_s}",
+    "START_WAIT": "${setting.start_wait}"
+   },
+   "permissions": [
+    "host.upstream-exec"
+   ],
+   "ports": [
+    {
+     "container": 8888,
+     "host": 8888,
+     "protocol": "tcp"
+    }
+   ],
+   "ranks": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "readiness": {
+    "httpGet": {
+     "method": "GET",
+     "path": "/health",
+     "port": 8888
+    },
+    "timeoutSeconds": 5
+   },
+   "upstream": {
+    "configuration": [
+     {
+      "edits": [
+       {
+        "end": 8283,
+        "format": "argv",
+        "start": 8240,
+        "template": "[]"
+       },
+       {
+        "end": 8379,
+        "format": "argv",
+        "start": 8286,
+        "template": "[]"
+       },
+       {
+        "end": 14818,
+        "format": "argv",
+        "start": 14797,
+        "template": "[]"
+       }
+      ],
+      "path": "engine/server/service.sh",
+      "sha256": "36aafe098e5baae4d76485a7f356a1b11a6c9d4630e6cd7b22d97a5d0917eec0"
+     },
+     {
+      "edits": [
+       {
+        "end": 1101,
+        "format": "literal",
+        "start": 1101,
+        "template": "/// LMW: tokens the engine streamed since the start, for live serving telemetry.\npub static GENERATED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);\n\n/// LMW: (time, tokens) of what the engine streamed in the last 5 s, for /metrics.\nstatic RECENT: std::sync::Mutex<std::collections::VecDeque<(Instant, u64)>> =\n    std::sync::Mutex::new(std::collections::VecDeque::new());\nconst RECENT_WINDOW: Duration = Duration::from_secs(5);\n\n/// LMW: counts n tokens the engine streamed.\npub fn record_tokens(n: u64) {\n    GENERATED.fetch_add(n, std::sync::atomic::Ordering::Relaxed);\n    let now = Instant::now();\n    let mut recent = RECENT.lock().unwrap();\n    recent.push_back((now, n));\n    while recent.front().is_some_and(|&(t, _)| now.duration_since(t) > RECENT_WINDOW) {\n        recent.pop_front();\n    }\n}\n\n/// LMW: tokens the engine streamed per second over the last 5 s.\npub fn tokens_per_second() -> f64 {\n    let now = Instant::now();\n    let mut recent = RECENT.lock().unwrap();\n    while recent.front().is_some_and(|&(t, _)| now.duration_since(t) > RECENT_WINDOW) {\n        recent.pop_front();\n    }\n    recent.iter().map(|&(_, n)| n).sum::<u64>() as f64 / RECENT_WINDOW.as_secs_f64()\n}\n\n"
+       },
+       {
+        "end": 5497,
+        "format": "literal",
+        "start": 5497,
+        "template": "    /// LMW: requests in progress, for /metrics.\n    pub fn in_flight(&self) -> u32 {\n        self.st.lock().unwrap().in_flight\n    }\n\n"
+       },
+       {
+        "end": 5704,
+        "format": "literal",
+        "start": 5704,
+        "template": " generated {}"
+       },
+       {
+        "end": 5960,
+        "format": "literal",
+        "start": 5960,
+        "template": ",\n            GENERATED.load(std::sync::atomic::Ordering::Relaxed)"
+       }
+      ],
+      "path": "frontend/src/gate.rs",
+      "sha256": "5614d811d118800b0c3ce6b668a5a43e8c86e2f6af094210aeceec1ffb211e7d"
+     },
+     {
+      "edits": [
+       {
+        "end": 6359,
+        "format": "literal",
+        "start": 6359,
+        "template": "\n        .route(\"/metrics\", get(metrics))"
+       },
+       {
+        "end": 11619,
+        "format": "literal",
+        "start": 11619,
+        "template": "/// LMW: Prometheus text for readers outside LMW.\nasync fn metrics(State(app): State<Arc<App>>) -> String {\n    format!(\n        \"# HELP dsgb10:generation_tokens_per_second Tokens the engine streamed per second over the last 5 s.\\n# TYPE dsgb10:generation_tokens_per_second gauge\\ndsgb10:generation_tokens_per_second {:.3}\\n# HELP dsgb10:requests_running Requests in progress: past the gate, not yet finished.\\n# TYPE dsgb10:requests_running gauge\\ndsgb10:requests_running {}\\n\",\n        crate::gate::tokens_per_second(),\n        app.gate.in_flight()\n    )\n}\n\n"
+       },
+       {
+        "end": 31594,
+        "format": "literal",
+        "start": 31594,
+        "template": "                    crate::gate::record_tokens(t.ids.len() as u64);\n"
+       },
+       {
+        "end": 44802,
+        "format": "literal",
+        "start": 41530,
+        "template": "/// A request with images (docs/vision.md): its images through the encoder, the placeholders expanded into\n/// their spans. LMW: the session table matches it as it does a text request, but only up to the first image\n/// that differs (session::ImageKey), and the engine keeps the session for the next turn.\nasync fn start_images(app: &Arc<App>, p: &Prepared, pass: Pass, info: crate::protocol::HelloEngine) -> Result<Gen, ApiError> {\n    let bad = |msg: String| ApiError(StatusCode::BAD_REQUEST, \"invalid_request_error\".into(), msg);\n    let Some(addr) = app.cfg.vision_addr.clone() else {\n        return Err(bad(\"image, audio and video input are not supported\".into()));\n    };\n    // Each URL fetch can take 20 s; allow a full 100-image request to finish encoding.\n    let image_timeout = Duration::from_secs(90 + 20 * p.images.len().saturating_sub(1) as u64);\n    let enc = crate::vision::encode(&addr, &p.images, image_timeout, app.cfg.max_image_rows).await.map_err(|e| {\n        if crate::vision::is_request_error(&e) { bad(e) } else { ApiError(StatusCode::SERVICE_UNAVAILABLE, \"server_error\".into(), e) }\n    })?;\n    let keys: Vec<crate::session::ImageKey> =\n        enc.rows.iter().zip(&enc.hashes).map(|(&rows, &hash)| crate::session::ImageKey { hash, rows }).collect();\n    let (plan, released) = {\n        let (app2, text, keys) = (app.clone(), p.prompt.clone(), keys.clone());\n        tokio::task::spawn_blocking(move || {\n            let mut t = app2.sessions.lock().unwrap();\n            t.plan_with_images(&text, &keys, &app2.tok, app2.cfg.tokenize_threads)\n        })\n        .await\n        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, \"server_error\".into(), e.to_string()))?\n    };\n    for s in released {\n        app.engine.release(s);\n    }\n    let fail = |e: ApiError| {\n        app.sessions.lock().unwrap().abandon(plan.session_id);\n        Err(e)\n    };\n    let (ids, starts) = match crate::vision::expand(&plan.ids, &enc.rows) {\n        Ok(x) => x,\n        Err(e) => return fail(bad(e)),\n    };\n    let (n_images, n_rows, encoder_ms) = (enc.rows.len(), enc.rows.iter().sum::<u32>(), enc.ms);\n    // the encoder has said what the images really take: hold that, not the estimate\n    if let Some(held) = &p.rows_held {\n        held.shrink_to(n_rows as usize);\n    }\n    let ctx = info.max_context as usize;\n    if ids.len() >= ctx {\n        return fail(bad(format!(\"the prompt is {} tokens with its images; the context window is {ctx}\", ids.len())));\n    }\n    let max_new = (p.max_tokens as usize).min(ctx - ids.len()) as u32;\n    let mut stop_ids = p.stop_ids.clone();\n    if !p.ignore_eos {\n        stop_ids.push(info.eos_id);\n    }\n    // the reused ids as the engine holds them: each image placeholder among them is its span's rows\n    let reused = plan.reused\n        + plan.ids[..plan.reused].iter().filter(|&&t| t == crate::vision::IMAGE_TOKEN_ID).zip(&enc.rows).map(|(_, &r)| r as usize - 1).sum::<usize>();\n    let submit = Submit {\n        req_id: 0,\n        session_id: plan.session_id,\n        base_session_id: plan.base_session_id,\n        seed: p.seed.unwrap_or(0),\n        temperature: p.temperature,\n        top_p: p.top_p,\n        top_k: p.top_k,\n        max_new_tokens: max_new,\n        flags: FLAG_KEEP | crate::protocol::FLAG_IMAGES | if p.seed.is_some() { FLAG_SEED } else { 0 },\n        n_top_logprobs: 0,\n        prefix_hint: reused as u32,\n        stop_ids: stop_ids.clone(),\n        prompt: ids.clone(),\n        images: Some(crate::vision::payload(&starts, enc)), // the encoder's buffer itself, not a copy\n        prediction: Vec::new(),\n    };\n    let (req_id, rx) = match app.engine.submit(submit) {\n        Ok(x) => x,\n        Err(e) => return fail(ApiError(StatusCode::SERVICE_UNAVAILABLE, \"server_error\".into(), e)),\n    };\n    eprintln!(\n        \"req {req_id} images: {n_images} ({n_rows} rows), encoder {encoder_ms:.0} ms; prompt {} ids; plan: {}\",\n        ids.len(),\n        plan.describe(p.prompt.len())\n    );\n    Ok(Gen {\n        app: app.clone(),\n        _pass: pass,\n        req_id,\n        session_id: plan.session_id,\n        prompt_text: p.prompt.clone(),\n        prompt_ids: ids,\n"
+       },
+       {
+        "end": 48830,
+        "format": "literal",
+        "start": 47393,
+        "template": "    // non-streaming\n    // LMW: the answer is written while it is computed, a space (JSON allows leading whitespace) every\n    // KEEP_ALIVE and then the object, so a client that went away is noticed at the next write and\n    // dropping gen cancels its request instead of decoding for no one.\n    let thinking = p.mode == ThinkingMode::Thinking;\n    // LMW: upstream's image-row budget is released when Prepared drops; this handler returns before the\n    // answer ends, so the task holds it until then.\n    let held = p.rows_held.take();\n    let (tx, rx) = mpsc::channel::<Result<Bytes, Infallible>>(4);\n    tokio::spawn(async move {\n        let _held = held;\n        let (mut reasoning, mut content, mut calls) = (String::new(), String::new(), Vec::new());\n        let mut out = Vec::new();\n        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + KEEP_ALIVE, KEEP_ALIVE);\n        let (finish, usage) = loop {\n            let end = tokio::select! {\n                end = gen.next(&mut out) => end,\n                _ = tick.tick() => {\n                    if tx.send(Ok(Bytes::from_static(b\" \"))).await.is_err() {\n                        return; // client gone; dropping gen cancels the request\n                    }\n                    continue;\n                }\n            };\n            for d in out.drain(..) {\n                match d {\n                    Delta::Reasoning(s) => reasoning.push_str(&s),\n                    Delta::Content(s) => content.push_str(&s),\n                    Delta::ToolCall(_, name, args) => calls.push(tool_call_json(app.cfg.encoding, None, app.random_hex(24), &name, args)),\n                }\n            }\n            match end {\n                None => continue,\n                Some(Ok(x)) => break x,\n                Some(Err(e)) => {\n                    let body = json!({\"error\": {\"message\": e, \"type\": \"server_error\", \"param\": null, \"code\": 500}});\n                    let _ = tx.send(Ok(Bytes::from(body.to_string()))).await;\n                    return;\n                }\n            }\n        };\n        let mut message = json!({\"role\": \"assistant\",\n            \"content\": if content.is_empty() && !calls.is_empty() { Value::Null } else { json!(content) }});\n        if thinking {\n            message[\"reasoning_content\"] = json!(reasoning);\n        }\n        if !calls.is_empty() {\n            message[\"tool_calls\"] = Value::Array(calls);\n        }\n        let body = json!({\"id\": id, \"object\": \"chat.completion\", \"created\": created, \"model\": model,\n            \"choices\": [{\"index\": 0, \"message\": message, \"logprobs\": null, \"finish_reason\": finish.as_str()}],\n            \"usage\": usage.json()});\n        let _ = tx.send(Ok(Bytes::from(body.to_string()))).await;\n    });\n    let body = axum::body::Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(rx));\n    (StatusCode::OK, [(\"content-type\", \"application/json\")], body).into_response()\n}\n"
+       }
+      ],
+      "path": "frontend/src/server.rs",
+      "sha256": "78d91292bc49f7d499730c46d815975213ffa57f1f0f68f98a2947316a85b449"
+     },
+     {
+      "edits": [
+       {
+        "end": 14741,
+        "format": "literal",
+        "start": 14645,
+        "template": "  std::vector<int32_t> hist;   // the tokens whose state the session holds: positions [0, size)\n  std::vector<fe::ImageSpan> spans;  // LMW: the image spans of hist's last prompt (none: a kept session's)\n"
+       },
+       {
+        "end": 18758,
+        "format": "literal",
+        "start": 18702,
+        "template": "  while (i < n && a[i] == b[i]) ++i;\n  return (int)i;\n}\n\n// LMW: a common prefix p of a session's history and a prompt, cut at the first image span of either that\n// the other does not hold at the same place with the same rows and hash (hash 0 matches nothing). Every\n// image position holds the same id, so the ids alone cannot tell two images apart.\nint image_prefix(const std::vector<fe::ImageSpan>& a, const std::vector<fe::ImageSpan>& b, int p) {\n  auto held = [](const std::vector<fe::ImageSpan>& v, const fe::ImageSpan& s) {\n    for (const fe::ImageSpan& x : v)\n      if (s.hash != 0 && x.start == s.start && x.rows == s.rows && x.hash == s.hash) return true;\n    return false;\n  };\n  for (const fe::ImageSpan& s : a)\n    if ((int)s.start < p && !held(b, s)) p = (int)s.start;\n  for (const fe::ImageSpan& s : b)\n    if ((int)s.start < p && !held(a, s)) p = (int)s.start;\n  return p;\n}\n"
+       },
+       {
+        "end": 46139,
+        "format": "literal",
+        "start": 46070,
+        "template": "    const int p = src ? image_prefix(src->spans, f.rq.spans, std::min(lcp(src->hist, prompt), n - 1)) : 0;\n"
+       },
+       {
+        "end": 49536,
+        "format": "literal",
+        "start": 49480,
+        "template": "    S->hist.assign(prompt.begin(), prompt.begin() + q);\n    S->spans = f.rq.spans;  // LMW: the image spans of hist, for image_prefix\n"
+       },
+       {
+        "end": 53051,
+        "format": "literal",
+        "start": 53006,
+        "template": "      if (!f.rq.spans.empty()) images(f.rq, q);\n"
+       },
+       {
+        "end": 58495,
+        "format": "literal",
+        "start": 57610,
+        "template": "  // Vision: rq's spans and rows to every rank (kCmdImages), for the prefill chunks that follow. LMW: only\n  // the spans that end after q, the first position this run computes; the state holds those before it.\n  void images(const Request& rq, int q) {\n    size_t i0 = 0, skip = 0;\n    for (; i0 < rq.spans.size() && (int)(rq.spans[i0].start + rq.spans[i0].rows) <= q; ++i0) skip += rq.spans[i0].rows;\n    const int n = (int)(rq.spans.size() - i0);\n    if (n == 0) return;\n    const double t0 = now_s();\n    Cmd c{};\n    c.op = kCmdImages;\n    c.n = n;\n    issue(c);\n    std::vector<int32_t> lh(2 * n);\n    for (int i = 0; i < n; ++i)\n      lh[i] = (int32_t)rq.spans[i0 + i].start, lh[n + i] = (int32_t)(rq.spans[i0 + i].start + rq.spans[i0 + i].rows);\n    bcast_payload(ring_, lh.data(), lh.size() * 4, 0);\n    std::vector<uint16_t> rows(rq.img.begin() + skip * fe::kImageDim, rq.img.end());\n    bcast_payload(ring_, rows.data(), rows.size() * 2, 0);\n    m_.set_images(c.n, lh.data(), lh.data() + c.n, rows.data());\n    std::printf(\"serve: req %llu images: %d of %zu spans, %zu rows, sent to every rank in %.1f ms\\n\",\n                (unsigned long long)rq.h.req_id, c.n, rq.spans.size(), rows.size() / fe::kImageDim, 1e3 * (now_s() - t0));\n  }\n"
+       },
+       {
+        "end": 69441,
+        "format": "literal",
+        "start": 69441,
+        "template": "      // LMW: a request that ends pauses the batch, so its end is sent now, not when the batch ends.\n"
+       },
+       {
+        "end": 69540,
+        "format": "literal",
+        "start": 69447,
+        "template": "if (!(ctl & kCtlPause) && (ends || ((io_.submit_waiting() || !wait_.empty()) && admissible())))"
+       }
+      ],
+      "path": "engine/server/serve.cpp",
+      "sha256": "6d53d6fab9ec99c1fd55913e49045a85a50a0c0188fc608281b51e755b07d770"
+     },
+     {
+      "edits": [
+       {
+        "end": 1727,
+        "format": "literal",
+        "start": 1689,
+        "template": "    t_used: u64,\n    /// LMW: its text's images, one per image placeholder in order (empty: a text session), and those\n    /// of the request in flight on it, which finish makes its own.\n    images: Vec<ImageKey>,\n    next_images: Vec<ImageKey>,\n}\n\n/// LMW: an image of a prompt, by the encoder's hash of its bytes and its span's rows. Two prompts share\n/// an image only when both match; hash 0 is unknown and matches nothing.\n#[derive(Clone, Copy, PartialEq, Eq, Debug)]\npub struct ImageKey {\n    pub hash: u64,\n    pub rows: u32,\n}\n\npub struct Plan {\n"
+       },
+       {
+        "end": 3572,
+        "format": "literal",
+        "start": 3549,
+        "template": "/// LMW: shared, the bytes a prompt's text has in common with a session's text, cut at the first image\n/// placeholder whose image is not the session's. The texts are the same up to shared, so their\n/// placeholders there pair up in order.\nfn image_prefix(text: &str, images: &[ImageKey], theirs: &[ImageKey], shared: usize) -> usize {\n    if images.is_empty() && theirs.is_empty() {\n        return shared; // neither text has an image placeholder (request text is neutralized)\n    }\n    let mut end = shared;\n    while !text.is_char_boundary(end) {\n        end -= 1;\n    }\n    for (k, (i, _)) in text[..end].match_indices(crate::encoding::IMAGE_PLACEHOLDER).enumerate() {\n        match (images.get(k), theirs.get(k)) {\n            (Some(a), Some(t)) if a == t && a.hash != 0 => {}\n            _ => return i,\n        }\n    }\n    shared\n}\n\n/// LMW: prompt ids as the engine was sent them, each image's span of placeholder ids folded back into\n/// one placeholder id; None when they do not hold the images' spans.\nfn fold_images(ids: &[u32], images: &[ImageKey]) -> Option<Vec<u32>> {\n    let ph = crate::vision::IMAGE_TOKEN_ID;\n    let mut out = Vec::with_capacity(ids.len());\n    let (mut i, mut k) = (0, 0);\n    while i < ids.len() {\n        if ids[i] != ph {\n            out.push(ids[i]);\n            i += 1;\n            continue;\n        }\n        let rows = images.get(k)?.rows as usize;\n        if rows == 0 || i + rows > ids.len() || ids[i..i + rows].iter().any(|&t| t != ph) {\n            return None;\n        }\n        out.push(ph);\n        i += rows;\n        k += 1;\n    }\n    (k == images.len()).then_some(out)\n}\n\nfn unix_now() -> u64 {\n"
+       },
+       {
+        "end": 6162,
+        "format": "literal",
+        "start": 6094,
+        "template": "            // LMW: the file has no images; a session with images is left out (it starts cold after a restart)\n            if s.busy || now.saturating_sub(s.t_used) > max_age_s || !s.images.is_empty() {\n"
+       },
+       {
+        "end": 10929,
+        "format": "literal",
+        "start": 10894,
+        "template": "busy: false, last_used, t_used, images: Vec::new(), next_images: Vec::new() });\n"
+       },
+       {
+        "end": 11845,
+        "format": "literal",
+        "start": 11564,
+        "template": "    pub fn plan(&mut self, text: &str, tok: &Tokenizer, threads: usize) -> (Plan, Vec<u64>) {\n        self.plan_with_images(text, &[], tok, threads)\n    }\n\n    /// LMW: plan for a prompt with images, one per image placeholder in order. A session's text counts\n    /// as shared only up to the first placeholder whose image differs. The plan's ids hold one\n    /// placeholder id per image.\n    pub fn plan_with_images(&mut self, text: &str, images: &[ImageKey], tok: &Tokenizer, threads: usize) -> (Plan, Vec<u64>) {\n        self.clock += 1;\n        let mut top: Option<(u64, usize)> = None;\n        for (&id, s) in &self.sessions {\n            let n = image_prefix(text, images, &s.images, common_prefix(text.as_bytes(), s.text.as_bytes()));\n"
+       },
+       {
+        "end": 14332,
+        "format": "literal",
+        "start": 14214,
+        "template": "            t_used: 0,\n            images: Vec::new(),\n            next_images: Vec::new(),\n        });\n        s.busy = true;\n        s.last_used = clock;\n        s.t_used = unix_now();\n        s.next_images = images.to_vec();\n"
+       },
+       {
+        "end": 14702,
+        "format": "literal",
+        "start": 14505,
+        "template": "    pub fn finish(&mut self, session_id: u64, prompt_text: &str, prompt_ids: &[u32], generated: &[u32], tok: &Tokenizer) {\n        // LMW: a prompt with images went to the engine with each placeholder expanded into its span\n        let images = match self.sessions.get_mut(&session_id) {\n            Some(s) => std::mem::take(&mut s.next_images),\n            None => return,\n        };\n        let folded = if images.is_empty() { None } else { fold_images(prompt_ids, &images) };\n        if !images.is_empty() && folded.is_none() {\n            self.sessions.remove(&session_id);\n            return;\n        }\n        let prompt_ids = folded.as_deref().unwrap_or(prompt_ids);\n        let Some(s) = self.sessions.get_mut(&session_id) else { return };\n"
+       },
+       {
+        "end": 15425,
+        "format": "literal",
+        "start": 15383,
+        "template": "        s.prompt_len = prompt_text.len();\n        s.images = images;\n"
+       }
+      ],
+      "path": "frontend/src/session.rs",
+      "sha256": "216b568ab14f966c8dede403e3aa97956991a4550f6583aebdcb2166a5602460"
+     }
+    ],
+    "containers": [],
+    "coordinatorRank": 0,
+    "install": [
+     [
+      "cmake",
+      "-S",
+      "engine",
+      "-B",
+      "engine/build",
+      "-DCMAKE_BUILD_TYPE=Release"
+     ],
+     [
+      "cmake",
+      "--build",
+      "engine/build",
+      "-j4"
+     ],
+     [
+      "cargo",
+      "build",
+      "--release",
+      "-j4",
+      "--manifest-path",
+      "frontend/Cargo.toml"
+     ]
+    ],
+    "start": [
+     "./engine/server/service.sh",
+     "start"
+    ],
+    "status": [
+     "./engine/server/service.sh",
+     "status"
+    ],
+    "stop": [
+     "./engine/server/service.sh",
+     "stop"
+    ],
+    "telemetry": {
+     "format": "dsgb10"
+    }
+   }
+  }
+ ]
+}

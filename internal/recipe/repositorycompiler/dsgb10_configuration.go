@@ -83,16 +83,13 @@ type dsgb10ServerLayout struct {
 	startImagesReviewed  string
 	nonStreamingReviewed string
 	keepNewestImages     bool
-	halfOpenTuning       bool
 }
 
 // dsgb10ServerLayouts are the pinned shapes, newest first: 22a39ac2's rewritten
-// vision path, then f2117916's 2.2.0 path. The half-open client tuning belongs
-// to the newer layout: the 2.2.0 baseline compile must reproduce the installed
-// manifest byte for byte, so it must not gain the new edits.
+// vision path, then f2117916's 2.2.0 path.
 var dsgb10ServerLayouts = []dsgb10ServerLayout{
-	{dsgb10StartImages, dsgb10ReviewedStartImages, dsgb10ReviewedNonStreaming, false, true},
-	{dsgb10StartImagesLegacy, dsgb10ReviewedStartImagesLegacy, dsgb10ReviewedNonStreamingLegacy, true, false},
+	{dsgb10StartImages, dsgb10ReviewedStartImages, dsgb10ReviewedNonStreaming, false},
+	{dsgb10StartImagesLegacy, dsgb10ReviewedStartImagesLegacy, dsgb10ReviewedNonStreamingLegacy, true},
 }
 
 // dsgb10ServerLayoutFor selects the one layout whose start_images occurs
@@ -209,35 +206,76 @@ func (c *configurationCollector) dsgb10TokenCounter(readSource func(string) ([]b
 // dsgb10ServeSource is the DSGB10 engine's request scheduler.
 const dsgb10ServeSource = "engine/server/serve.cpp"
 
-// The batch callback's pause rule, as pinned and as reviewed. Upstream pauses
-// a decoding batch for a request that ends only while another request waits,
-// and a request's end reaches its client only when the batch returns, so a
-// short reply waits for the longest one in its batch. The reviewed rule also
-// pauses when a request ends, so its end is sent at once and the others resume
-// in a new batch.
-const (
-	dsgb10PauseRule         = `if (!(ctl & kCtlPause) && (io_.submit_waiting() || !wait_.empty()) && (ends || admissible()))`
-	dsgb10ReviewedPauseRule = `if (!(ctl & kCtlPause) && (ends || ((io_.submit_waiting() || !wait_.empty()) && admissible())))`
-	dsgb10PauseNote         = "      // LMW: a request that ends pauses the batch, so its end is sent now, not when the batch ends.\n"
-)
+// dsgb10EngineLayout is one pinned shape of serve.cpp's batch pause rule and
+// the reviewed rule that replaces it. Upstream pauses a decoding batch for a
+// request that ends only while another request waits, and a request's end
+// reaches its client only when the batch returns, so a short reply waits for
+// the longest one in its batch. The reviewed rule also pauses when a request
+// ends, so its end is sent at once and the others resume in a new batch.
+type dsgb10EngineLayout struct {
+	pauseRule         string
+	reviewedPauseRule string
+	// halfOpenTuning releases the frontend's half-open client tuning (2.3.2).
+	// 3a862a4f, where the installed 2.3.1 was compiled, and 79e83a74 have the
+	// same frontend bytes; only the engine tells them apart, and the installed
+	// revision's baseline compile must reproduce 2.3.1 without the new edits.
+	halfOpenTuning bool
+}
 
-// dsgb10PauseOnEnd applies the reviewed pause rule. The pinned rule must occur
-// exactly once, or the source is rejected.
+// dsgb10EngineLayouts are the pinned shapes, newest first. 147a984a added
+// DSGB10_END_EARLY (default off; the recipe does not set it): with it on, an
+// ended request's DONE is sent inside the run and `gone` counts those requests,
+// so a later arrival pauses the run for their slots. With it off `gone` stays
+// 0 and upstream's rule is the one before it: an end still reaches its client
+// only when the run returns, so the reviewed rule is still needed. It keeps
+// `gone` as upstream does for arrivals; with END_EARLY on it also pauses the
+// batch at each end, after the DONE already went out.
+var dsgb10EngineLayouts = []dsgb10EngineLayout{
+	{
+		`if (!(ctl & kCtlPause) && (io_.submit_waiting() || !wait_.empty()) && (ends || gone > 0 || admissible()))`,
+		`if (!(ctl & kCtlPause) && (ends || ((io_.submit_waiting() || !wait_.empty()) && (gone > 0 || admissible()))))`,
+		true,
+	},
+	{
+		`if (!(ctl & kCtlPause) && (io_.submit_waiting() || !wait_.empty()) && (ends || admissible()))`,
+		`if (!(ctl & kCtlPause) && (ends || ((io_.submit_waiting() || !wait_.empty()) && admissible())))`,
+		false,
+	},
+}
+
+const dsgb10PauseNote = "      // LMW: a request that ends pauses the batch, so its end is sent now, not when the batch ends.\n"
+
+// dsgb10EngineLayoutFor selects the one engine layout whose pause rule occurs
+// exactly once in serve.cpp at its indentation; anything else rejects the
+// source.
+func dsgb10EngineLayoutFor(content []byte) (dsgb10EngineLayout, int, error) {
+	for _, layout := range dsgb10EngineLayouts {
+		anchor := "      " + layout.pauseRule
+		switch count := strings.Count(string(content), anchor); {
+		case count == 1:
+			return layout, strings.Index(string(content), anchor), nil
+		case count > 1:
+			return dsgb10EngineLayout{}, 0, fmt.Errorf("batch pause rule occurs %d times, want 1", count)
+		}
+	}
+	return dsgb10EngineLayout{}, 0, fmt.Errorf("batch pause rule occurs 0 times, want 1")
+}
+
+// dsgb10PauseOnEnd applies the reviewed pause rule of the engine's layout.
 func (c *configurationCollector) dsgb10PauseOnEnd(readSource func(string) ([]byte, error)) error {
 	content, err := readSource(dsgb10ServeSource)
 	if err != nil {
 		return layoutError(dsgb10ServeSource, err)
 	}
-	anchor := "      " + dsgb10PauseRule
-	if count := strings.Count(string(content), anchor); count != 1 {
-		return layoutError(dsgb10ServeSource, fmt.Errorf("batch pause rule occurs %d times, want 1", count))
+	layout, line, err := dsgb10EngineLayoutFor(content)
+	if err != nil {
+		return layoutError(dsgb10ServeSource, err)
 	}
-	line := strings.Index(string(content), anchor)
 	rule := line + len("      ")
 	configuration := c.configurationFile(content, dsgb10ServeSource)
 	configuration.Edits = append(configuration.Edits,
 		sourceconfig.Edit{Start: line, End: line, Template: dsgb10PauseNote, Format: "literal"},
-		sourceconfig.Edit{Start: rule, End: rule + len(dsgb10PauseRule), Template: dsgb10ReviewedPauseRule, Format: "literal"},
+		sourceconfig.Edit{Start: rule, End: rule + len(layout.pauseRule), Template: layout.reviewedPauseRule, Format: "literal"},
 	)
 	return nil
 }
@@ -861,18 +899,18 @@ var dsgb10HalfOpenEdits = []struct{ path, pinned, reviewed string }{
 		dsgb10HalfOpenTest + "#[cfg(test)]\nmod tests {"},
 }
 
-// dsgb10HalfOpen applies the client socket tuning to the 22a39ac2 layout. Each
-// pinned block must occur exactly once, or the source is rejected. The 2.2.0
-// layout is left untouched so its baseline compile still reproduces the
-// installed package.
+// dsgb10HalfOpen applies the client socket tuning to the 147a984a engine layout
+// and later. Each pinned block must occur exactly once, or the source is
+// rejected. Older layouts (f2117916's 2.2.0, 3a862a4f's 2.3.1) are left
+// untouched so their baseline compiles still reproduce the installed packages.
 func (c *configurationCollector) dsgb10HalfOpen(readSource func(string) ([]byte, error)) error {
-	content, err := readSource(dsgb10ServerSource)
+	content, err := readSource(dsgb10ServeSource)
 	if err != nil {
-		return layoutError(dsgb10ServerSource, err)
+		return layoutError(dsgb10ServeSource, err)
 	}
-	layout, err := dsgb10ServerLayoutFor(content)
+	layout, _, err := dsgb10EngineLayoutFor(content)
 	if err != nil {
-		return layoutError(dsgb10ServerSource, err)
+		return layoutError(dsgb10ServeSource, err)
 	}
 	if !layout.halfOpenTuning {
 		return nil

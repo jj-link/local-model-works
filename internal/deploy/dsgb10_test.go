@@ -37,7 +37,7 @@ func compileDSGB10(t *testing.T) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := recipe.RepositorySource{URL: repositorycompiler.DSGB10RepositoryURL, Path: repositorycompiler.DSGB10SourcePath, CommitSHA: "22a39ac236d497d0465cfcfebeff11f02b76818f", RepositoryID: id}
+	source := recipe.RepositorySource{URL: repositorycompiler.DSGB10RepositoryURL, Path: repositorycompiler.DSGB10SourcePath, CommitSHA: "79e83a7462cd6cbad55f8abe1056ed5a49d80525", RepositoryID: id}
 	compiler, ok := repositorycompiler.NewRegistry(validator).LookupUpstream(source)
 	if !ok {
 		t.Fatal("DSGB10 procedure is not registered")
