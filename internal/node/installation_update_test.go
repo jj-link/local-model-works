@@ -306,6 +306,54 @@ func TestRecipeUpdateReconstructsStopTimeout(t *testing.T) {
 	}
 }
 
+func TestRecipeUpdateReconstructsTelemetryFormat(t *testing.T) {
+	coordinator := 0
+	manifest := &recipe.Manifest{}
+	manifest.Metadata.Source = &recipe.Source{URL: "https://example.invalid/source.git", Revision: strings.Repeat("a", 40), Path: "service"}
+	manifest.Compatibility.NodeCount = 2
+	manifest.Workloads = []recipe.Workload{{Ranks: []int{0, 1}, Permissions: []string{"host.upstream-exec"}, Upstream: &recipe.UpstreamExecution{
+		Start: []string{"./service.sh", "start"}, Stop: []string{"./service.sh", "stop"}, Status: []string{"./service.sh", "status"},
+		Containers: []string{}, CoordinatorRank: &coordinator, Telemetry: &recipe.UpstreamTelemetry{Format: "dsgb10"},
+	}}}
+	doc, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packed, err := recipe.PackManifest(doc, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := func(rank int, telemetry string) recipe.InstallationUpdateSpec {
+		upstream := manifest.Workloads[0].Upstream
+		spec := runtime.ContainerSpec{Name: "installation-" + string(rune('0'+rank)), Labels: runtime.ManagedLabels("deployment", "run", packed.ManifestDigest, "1", rank, "serving"), Upstream: &runtime.UpstreamSpec{
+			SourceURL: manifest.Metadata.Source.URL, Revision: manifest.Metadata.Source.Revision, SourcePath: "service", Approved: true,
+			Start: upstream.Start, Stop: upstream.Stop, Containers: []string{}, TelemetryFormat: telemetry,
+		}}
+		if rank != coordinator {
+			spec.Upstream.Status, spec.Upstream.ObserveOnly = nil, true
+		} else {
+			spec.Upstream.Status = upstream.Status
+		}
+		raw, err := json.Marshal(spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return recipe.InstallationUpdateSpec{Spec: raw, Workload: 0, Rank: rank}
+	}
+	if _, err := validateInstallationUpdate(manifest, packed.ManifestDigest, []recipe.InstallationUpdateSpec{input(0, "dsgb10"), input(1, "")}); err != nil {
+		t.Fatalf("reviewed telemetry format not reconstructed: %v", err)
+	}
+	for name, spec := range map[string]recipe.InstallationUpdateSpec{
+		"coordinator without telemetry": input(0, ""),
+		"coordinator foreign telemetry": input(0, "other"),
+		"holder carrying telemetry":     input(1, "dsgb10"),
+	} {
+		if _, err := validateInstallationUpdate(manifest, packed.ManifestDigest, []recipe.InstallationUpdateSpec{spec}); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+}
+
 func TestRecipeUpdateSupportsNativePackageWithoutUpstreamSpecs(t *testing.T) {
 	manifest := &recipe.Manifest{Workloads: []recipe.Workload{{Image: recipe.Image{Reference: "native-image"}}}}
 	doc, err := json.Marshal(manifest)
