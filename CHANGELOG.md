@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Feature: add a native RTX PRO 6000 recipe for Inkling 2 Mini, ported from the DGX Spark vLLM + DSpark recipe. It uses the official NVFP4 checkpoint at its tested HF revision and the digest-pinned x86_64 `vllm/vllm-openai:inkling-2-mini` image. Defaults are 1M context with BF16 KV, eight sequences and 0.90 GPU memory utilization. Settings cover FP8 KV and an exact KV pool size. Because that image has no SM120 build of vLLM's KV-cache write, the launcher checks the image's exact `dspark.py` and replaces only the DSpark draft KV write with a PyTorch scatter (vllm-project/vllm#69081).
+
 - Security: `POST /login` throttles failed passwords per username — five failures in 15 minutes return `429` with `Retry-After: 900` and `auth.too_many_attempts`, and a successful login clears the counter. A global backstop returns the same response after 100 failures in a minute across all usernames, and `POST /browser-login` honors that backstop. Buckets are keyed on the lowercased username because `tailscale serve` makes every request look like `127.0.0.1`.
 
 - Fix: node status follows live agent sessions. A restarted controller marks every node its previous process left online as offline (degrading its deployments) until the agent reconnects, and approving a node leaves it offline until its agent connects instead of reporting it online. Fabric state and diagnostics are revalidated whenever a member goes online or offline, is approved, or reports inventory, so `fabric.member_offline` appears and clears with the member.

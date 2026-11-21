@@ -1,0 +1,151 @@
+apiVersion: localmodelworks/v1alpha1
+kind: Recipe
+metadata:
+  name: inkling2-mini-vllm-dspark-rtx6000pro
+  version: 1.0.0
+  model: Inkling-2-Mini
+  engine: vllm
+  description: >-
+    Official Inkling 2 Mini NVFP4/MXFP8 checkpoint with its bundled DSpark
+    drafter (7 probabilistic draft tokens) on one LMW-selected SM120 GPU,
+    ported from the tested DGX Spark vLLM recipe to a discrete 96 GB-class
+    x86_64 card. Defaults are the model's native 1048576-token context with
+    exact BF16 KV, eight sequences and 0.90 GPU memory utilization; FP8 KV
+    (lossy, unit scales) and an exact KV pool size reproduce the reference
+    max-KV tiers. The pinned vllm/vllm-openai:inkling-2-mini x86_64 image
+    builds vLLM's CUDA ops for sm_100 only; before exec'ing vllm serve, the
+    launcher checks the image's exact dspark.py and replaces only the DSpark
+    draft KV-cache write with a PyTorch scatter in the writable container
+    layer (vllm-project/vllm#69081). Inkling reasoning and tool-call parsers
+    are enabled. The model is served offline from the reviewed snapshot as
+    inkling-2-mini or thinkingmachines/Inkling-2-Mini. vLLM disables pinned
+    memory under WSL2. Model weights and vLLM are Apache-2.0; the reference
+    recipe is MIT.
+  license: Apache-2.0 AND MIT
+  source:
+    url: https://github.com/tonyd2wild/Inkling-2-Mini-NVFP4-DGX-Spark
+    revision: "300942daf6be61f39a7e6c6055bd7cb6e49c4e7c"
+    path: .
+# Reference flags: launch_standard.sh, launch_maxkv.sh and launch_maxkv_fp8.sh
+# at the pinned revision. SM120 failure and workaround on this image digest:
+# https://github.com/vllm-project/vllm/issues/69081
+# Model license at the pinned revision:
+# https://huggingface.co/thinkingmachines/Inkling-2-Mini/blob/1fb4134b9a74f9681054f4ef82e4bf1f458a2337/README.md
+compatibility:
+  nodeCount: 1
+  accelerator:
+    vendor: nvidia
+    architectures: [sm_120]
+    count: 1
+    minMemoryBytes: 96636764160
+artifacts:
+  - name: model
+    kind: model
+    sizeBytes: 20191643271
+    source:
+      type: huggingface
+      identity: hf://thinkingmachines/Inkling-2-Mini
+      revision: 1fb4134b9a74f9681054f4ef82e4bf1f458a2337
+    mount: /var/lib/lmw/artifacts/model
+    validation: snapshot
+parameters:
+  - name: max_model_len
+    type: int
+    default: 1048576
+    min: 4096
+    max: 1048576
+    group: Capacity
+    description: Per-request context limit (reference MAX_LEN); 1048576 is the model's native maximum and is also applied to the DSpark drafter.
+  - name: kv_cache_dtype
+    type: enum
+    default: auto
+    enum: [auto, fp8]
+    group: Capacity
+    description: auto keeps exact BF16 KV; fp8 is unit-scale E4M3 for the target (lossy, about 1.6x the tokens per GiB) while DSpark's draft KV stays BF16.
+  - name: gpu_memory_utilization
+    type: float
+    default: 0.9
+    min: 0.5
+    max: 0.95
+    group: Capacity
+    description: Fraction of the GPU vLLM may use; the KV pool is sized from what remains after weights, activations and CUDA graphs. Leave room for other GPU clients, such as a display on the same card.
+  - name: kv_cache_gib
+    type: int
+    default: 0
+    min: 0
+    max: 64
+    group: Capacity
+    description: Exact KV pool in GiB (reference KV_GIB). 0 sizes KV from gpu_memory_utilization; nonzero values replace that sizing and have not been calibrated on SM120.
+  - name: max_num_seqs
+    type: int
+    default: 8
+    min: 1
+    max: 256
+    group: Capacity
+    description: Concurrent sequences. They share one KV pool, so long contexts do not each get the full window; per-sequence buffers grow with this value and max_model_len.
+workloads:
+  - image:
+      reference: docker.io/vllm/vllm-openai:inkling-2-mini-x86_64-7cb5dae
+      digest: sha256:a485440c62099c39659a7b723636073ed726dcb41f94cf6326e16af3a1d6f6bc
+    command: [/lmw/assets/launch.sh]
+    args:
+      - ${artifact.model.path}
+      - --served-model-name
+      - inkling-2-mini
+      - thinkingmachines/Inkling-2-Mini
+      - --tensor-parallel-size
+      - "1"
+      - --max-model-len
+      - ${setting.max_model_len}
+      - --kv-cache-dtype
+      - ${setting.kv_cache_dtype}
+      - --gpu-memory-utilization
+      - ${setting.gpu_memory_utilization}
+      - --max-num-seqs
+      - ${setting.max_num_seqs}
+      - --reasoning-parser
+      - inkling
+      - --enable-auto-tool-choice
+      - --tool-call-parser
+      - inkling
+      - --speculative-config.method
+      - dspark
+      - --speculative-config.num_speculative_tokens
+      - "7"
+      - --speculative-config.draft_sample_method
+      - probabilistic
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+    env:
+      KV_CACHE_GIB: ${setting.kv_cache_gib}
+      HF_HUB_OFFLINE: "1"
+      VLLM_NO_USAGE_STATS: "1"
+      DO_NOT_TRACK: "1"
+    networkMode: bridge
+    permissions: [rootfs.write, memory.shm-large]
+    ports:
+      - container: 8000
+        host: 8000
+        protocol: tcp
+    resources:
+      shmBytes: 8589934592
+      pids: 4096
+    readiness:
+      httpGet:
+        path: /health
+        port: 8000
+      intervalSeconds: 30
+      timeoutSeconds: 10
+      failureThreshold: 30
+    verify:
+      httpGet:
+        path: /v1/models
+        port: 8000
+      expect:
+        statusCode: 200
+        bodyContains: inkling-2-mini
+assets:
+  - launch.sh
+  - sm120_dspark_kv.py
