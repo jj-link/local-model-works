@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Feature: add a native RTX PRO 6000 recipe for Inkling 2 Mini, ported from the DGX Spark vLLM + DSpark recipe. It uses the official NVFP4 checkpoint at its tested HF revision and the digest-pinned x86_64 `vllm/vllm-openai:inkling-2-mini` image. Defaults are 1M context with BF16 KV, eight sequences and 0.90 GPU memory utilization. Settings cover FP8 KV and an exact KV pool size. Because that image has no SM120 build of vLLM's KV-cache write, the launcher checks the image's exact `dspark.py` and replaces only the DSpark draft KV write with a PyTorch scatter (vllm-project/vllm#69081).
+
 - Fix: a node revokes the stopped predecessors of a status-observed installation when its successor starts. Such an installation (DSGB10) declares no container names, so the name-overlap revocation never applied, and every stopped record of an earlier revision stayed current; the next revision's source preparation then found two predecessors and failed with `upstream.source_predecessor_ambiguous`. A predecessor of the same source, path, rank and names is revoked only when it has no live job, is not armed and has no unstopped successful start; a started one keeps its authority and the worker's status query still refuses a start while it serves.
 
 - Fix: a recipe update recompiles the installed revision when upstream has not moved, so a changed compiler (a new reviewed source edit) is offered as an update instead of "Source is up to date". The saved package is the baseline of that recompile: the new compiler output replaces it, and a customization saved on the same revision is not carried. A recompile with the saved content, apart from the version, stays current.
