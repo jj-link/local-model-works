@@ -46,10 +46,12 @@ if [ "${LONG_PREFILL_TOKEN_THRESHOLD:-0}" -gt 0 ]; then
     set -- "$@" --long-prefill-token-threshold "$LONG_PREFILL_TOKEN_THRESHOLD"
 fi
 
-# Text-only: disabling the vision tower removes its weights and encoder cache
-# and keeps the activation profile small enough for the FP8 KV pool.
+# CUDA graphs capture the decode launches of the 48 layer visits. Measured
+# on the 4090: 92.7 tok/s short (eager 23.6), 73.5 at 32K, 82.3 at 236K
+# (eager 15.4); the graph pool is 344,301 tokens, still 1.31x at 262144.
+# --enforce-eager is intentionally absent.
 exec vllm serve /tmp/model \
-    --enforce-eager \
+    -cc.mode=none -cc.cudagraph_mode=piecewise \
     --limit-mm-per-prompt '{"image":0}' \
     --disable-log-requests \
     "$@"

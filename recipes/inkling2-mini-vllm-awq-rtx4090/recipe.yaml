@@ -2,7 +2,7 @@ apiVersion: localmodelworks/v1alpha1
 kind: Recipe
 metadata:
   name: inkling2-mini-vllm-awq-rtx4090
-  version: 1.0.2
+  version: 1.1.0
   model: Inkling-2-Mini
   engine: vllm
   description: >-
@@ -17,10 +17,13 @@ metadata:
     and #69141, then serves text-only (the vision tower is disabled) with
     chunked prefill. The checkpoint's bundled mtp.safetensors is hidden from
     the target loader, which otherwise treats it as a second shard and
-    rejects its fuse_weight; DSpark is not used. Verified on the 4090:
-    256K loads with 1.32x KV headroom (346,118 tokens), exact-match needles
-    at 28K/121K/237K, 400-problem GSM8K at the reference accuracy, and a
-    30-minute soak without faults. Model weights and vLLM are Apache-2.0.
+    rejects its fuse_weight; DSpark is not used. CUDA graphs (mode none,
+    piecewise) capture the 48 layer visits' decode launches: measured
+    92.7 tok/s short (eager 23.6), 73.5 at 32K and 82.3 at 236K (eager
+    15.4), with a 344,301-token graph pool (1.31x at 262144). Verified on
+    the 4090: 256K loads, exact-match needles at 28K/121K/237K, GSM8K at
+    the reference accuracy, and a 30-minute soak without faults. Model
+    weights and vLLM are Apache-2.0.
   license: Apache-2.0
   source:
     url: https://github.com/vllm-project/vllm
