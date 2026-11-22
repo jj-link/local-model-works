@@ -2,7 +2,7 @@ apiVersion: localmodelworks/v1alpha1
 kind: Recipe
 metadata:
   name: inkling2-mini-vllm-awq-rtx4090
-  version: 1.1.0
+  version: 1.1.1
   model: Inkling-2-Mini
   engine: vllm
   description: >-
@@ -117,6 +117,11 @@ workloads:
       - ${setting.gpu_memory_utilization}
       - --max-num-seqs
       - ${setting.max_num_seqs}
+      - --reasoning-parser
+      - inkling
+      - --enable-auto-tool-choice
+      - --tool-call-parser
+      - inkling
       - --host
       - 0.0.0.0
       - --port
