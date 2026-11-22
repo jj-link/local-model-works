@@ -1,0 +1,157 @@
+apiVersion: localmodelworks/v1alpha1
+kind: Recipe
+metadata:
+  name: inkling2-mini-vllm-awq-rtx4090
+  version: 1.0.2
+  model: Inkling-2-Mini
+  engine: vllm
+  description: >-
+    Inkling 2 Mini in 4-bit AWQ (W4A16, group 128, asymmetric) on one 24 GB
+    RTX 4090 (sm_89), one session at the model's 262144-token context with
+    FP8 E4M3 KV. The routed experts stay 4-bit and are dequantized to BF16
+    by Humming's sm_89 W4A16 kernels; the attention, embeddings, shared
+    experts and lm_head stay BF16. The pinned vllm/vllm-openai:inkling-2-mini
+    image builds vLLM's CUDA extensions for sm_100 only, so the launcher
+    overlays the matching multi-arch vLLM nightly wheel (sm_75/80/86/89/90/
+    100/120) and the Inkling2 source that carries vllm-project/vllm#69165
+    and #69141, then serves text-only (the vision tower is disabled) with
+    chunked prefill. The checkpoint's bundled mtp.safetensors is hidden from
+    the target loader, which otherwise treats it as a second shard and
+    rejects its fuse_weight; DSpark is not used. Verified on the 4090:
+    256K loads with 1.32x KV headroom (346,118 tokens), exact-match needles
+    at 28K/121K/237K, 400-problem GSM8K at the reference accuracy, and a
+    30-minute soak without faults. Model weights and vLLM are Apache-2.0.
+  license: Apache-2.0
+  source:
+    url: https://github.com/vllm-project/vllm
+    revision: "7e792e6e105e3e83c0fc2ebecb0fccc0a49b0290"
+    path: .
+# Quantized checkpoint (reviewed snapshot):
+# https://huggingface.co/Ar4ikov/Inkling-2-Mini-AWQ-W4A16-ASYM-INT4/tree/c8de928b87e2bc9011b8369557f2ef2427551501
+compatibility:
+  nodeCount: 1
+  accelerator:
+    vendor: nvidia
+    architectures: [sm_89]
+    count: 1
+    minMemoryBytes: 25000000000
+artifacts:
+  - name: model
+    kind: model
+    sizeBytes: 17277996852
+    source:
+      type: huggingface
+      identity: hf://Ar4ikov/Inkling-2-Mini-AWQ-W4A16-ASYM-INT4
+      revision: c8de928b87e2bc9011b8369557f2ef2427551501
+    mount: /var/lib/lmw/artifacts/model
+    validation: snapshot
+  - name: vllm_wheel
+    kind: file
+    sizeBytes: 216858760
+    source:
+      type: file
+      identity: https://wheels.vllm.ai/7e792e6e105e3e83c0fc2ebecb0fccc0a49b0290/vllm-0.34.0rc1.dev1126%2Bg7e792e6e1-cp38-abi3-manylinux_2_28_x86_64.whl
+      digest: sha256:191479595bdca3632bb1a5f532b936687d90a0498f13d3b00535e43be63cec91
+    mount: /var/lib/lmw/artifacts/vllm-sm89.whl
+    validation: file
+parameters:
+  - name: max_model_len
+    type: int
+    default: 262144
+    min: 4096
+    max: 262144
+    group: Capacity
+    description: Per-request context limit. 262144 is the model's native maximum and the verified 256K configuration; lowering it frees KV only if the pool is resized.
+  - name: kv_cache_dtype
+    type: enum
+    default: fp8
+    enum: [fp8, auto]
+    group: Capacity
+    description: fp8 stores E4M3 KV (unit scales) and is required for 256K on 24 GB; auto keeps exact BF16 KV and fits only shorter contexts.
+  - name: gpu_memory_utilization
+    type: float
+    default: 0.97
+    min: 0.85
+    max: 0.99
+    group: Capacity
+    description: Fraction of the 24 GB card vLLM may use. 0.97 leaves 0.72 GiB outside vLLM and sizes a 346,118-token FP8 KV pool (1.32x at 262144).
+  - name: max_num_batched_tokens
+    type: int
+    default: 256
+    min: 64
+    max: 2048
+    group: Capacity
+    description: Tokens per scheduling step. vLLM reserves sliding-window KV for window - 1 + 2x this budget per admission; 256 keeps that reservation small enough that the 256K request and its 48 conv groups fit.
+  - name: long_prefill_token_threshold
+    type: int
+    default: 128
+    min: 0
+    max: 2048
+    group: Capacity
+    description: Cap on one request's prefill chunk. 128 keeps a long prefill's transient attention buffers small; 0 disables the cap.
+  - name: max_num_seqs
+    type: int
+    default: 1
+    min: 1
+    max: 4
+    group: Capacity
+    description: Concurrent sequences. One gives the single 256K session the full KV pool; more sequences divide the pool and can prevent 256K admission.
+workloads:
+  - image:
+      reference: docker.io/vllm/vllm-openai:inkling-2-mini-x86_64-7cb5dae
+      digest: sha256:a485440c62099c39659a7b723636073ed726dcb41f94cf6326e16af3a1d6f6bc
+    command: [/lmw/assets/launch.sh]
+    args:
+      - ${artifact.model.path}
+      - ${artifact.vllm_wheel.path}
+      - --served-model-name
+      - inkling-2-mini
+      - --max-model-len
+      - ${setting.max_model_len}
+      - --kv-cache-dtype
+      - ${setting.kv_cache_dtype}
+      - --gpu-memory-utilization
+      - ${setting.gpu_memory_utilization}
+      - --max-num-seqs
+      - ${setting.max_num_seqs}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8001"
+    env:
+      MAX_NUM_BATCHED_TOKENS: ${setting.max_num_batched_tokens}
+      LONG_PREFILL_TOKEN_THRESHOLD: ${setting.long_prefill_token_threshold}
+      HUMMING_CACHE_DIR: /tmp/humming-cache
+      HF_HUB_OFFLINE: "1"
+      VLLM_NO_USAGE_STATS: "1"
+      DO_NOT_TRACK: "1"
+    devices:
+      accelerator:
+        indices: [1]
+    networkMode: bridge
+    permissions: [rootfs.write, memory.shm-large]
+    ports:
+      - container: 8001
+        host: 8001
+        protocol: tcp
+    resources:
+      shmBytes: 8589934592
+      pids: 4096
+    readiness:
+      httpGet:
+        path: /health
+        port: 8001
+      intervalSeconds: 30
+      timeoutSeconds: 10
+      failureThreshold: 30
+    verify:
+      httpGet:
+        path: /v1/models
+        port: 8001
+      expect:
+        statusCode: 200
+        bodyContains: inkling-2-mini
+assets:
+  - launch.sh
+  - patch_inkling2.py
+  - inkling2-overlay.tar.gz
