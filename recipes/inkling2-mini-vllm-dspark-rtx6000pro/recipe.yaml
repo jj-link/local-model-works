@@ -2,7 +2,7 @@ apiVersion: localmodelworks/v1alpha1
 kind: Recipe
 metadata:
   name: inkling2-mini-vllm-dspark-rtx6000pro
-  version: 1.0.0
+  version: 1.1.0
   model: Inkling-2-Mini
   engine: vllm
   description: >-
@@ -10,9 +10,14 @@ metadata:
     drafter (7 probabilistic draft tokens) on one LMW-selected SM120 GPU,
     ported from the tested DGX Spark vLLM recipe to a discrete 96 GB-class
     x86_64 card. Defaults are the model's native 1048576-token context with
-    exact BF16 KV, eight sequences and 0.90 GPU memory utilization; FP8 KV
+    exact BF16 KV, sixteen sequences and 0.90 GPU memory utilization; FP8 KV
     (lossy, unit scales) and an exact KV pool size reproduce the reference
-    max-KV tiers. The pinned vllm/vllm-openai:inkling-2-mini x86_64 image
+    max-KV tiers. A 2048-token step budget keeps the sliding-window KV that
+    every admission reserves at 15,360 of the 267K-block pool instead of
+    52,320, so a 1M-token request admits 2.78 concurrent instead of 1.91 and
+    eight 256K conversations fit; a 512-token long-prefill cap lets eight
+    long prefills share the budget at the same aggregate prefill rate.
+    The pinned vllm/vllm-openai:inkling-2-mini x86_64 image
     builds vLLM's CUDA ops for sm_100 only; before exec'ing vllm serve, the
     launcher checks the image's exact dspark.py and replaces only the DSpark
     draft KV-cache write with a PyTorch scatter in the writable container
@@ -76,13 +81,27 @@ parameters:
     max: 64
     group: Capacity
     description: Exact KV pool in GiB (reference KV_GIB). 0 sizes KV from gpu_memory_utilization; nonzero values replace that sizing and have not been calibrated on SM120.
+  - name: max_num_batched_tokens
+    type: int
+    default: 2048
+    min: 256
+    max: 65536
+    group: Capacity
+    description: Tokens per scheduling step (prefill chunk budget). vLLM reserves sliding-window KV for window - 1 + 2x this budget per in-flight request, and every admission pays it, so 8192 costs 13.4 GiB (21% of the pool) per in-flight long request and caps a 1M-token request at 1.91 concurrent. 2048 raises that to 2.78 with no measured decode cost.
+  - name: long_prefill_token_threshold
+    type: int
+    default: 512
+    min: 0
+    max: 65536
+    group: Capacity
+    description: Cap on one request's prefill chunk so several long prefills share the step budget instead of one 256K-token prefill taking every step. 0 disables the cap (vLLM default). 512 lets eight 25K-token prefills run at once at the same aggregate prefill rate.
   - name: max_num_seqs
     type: int
-    default: 8
+    default: 16
     min: 1
     max: 256
     group: Capacity
-    description: Concurrent sequences. They share one KV pool, so long contexts do not each get the full window; per-sequence buffers grow with this value and max_model_len.
+    description: Concurrent sequences. They share one KV pool, so long contexts do not each get the full window; per-sequence buffers grow with this value and max_model_len. 16 lets sixteen short conversations run while eight 256K ones still fit in the pool.
 workloads:
   - image:
       reference: docker.io/vllm/vllm-openai:inkling-2-mini-x86_64-7cb5dae
@@ -120,6 +139,8 @@ workloads:
       - "8000"
     env:
       KV_CACHE_GIB: ${setting.kv_cache_gib}
+      MAX_NUM_BATCHED_TOKENS: ${setting.max_num_batched_tokens}
+      LONG_PREFILL_TOKEN_THRESHOLD: ${setting.long_prefill_token_threshold}
       HF_HUB_OFFLINE: "1"
       VLLM_NO_USAGE_STATS: "1"
       DO_NOT_TRACK: "1"
