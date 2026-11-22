@@ -17,10 +17,14 @@ metadata:
     SWA, so only four layers grow with context and long contexts stay cheap.
     Its bundled DSpark drafter is not used: on sm_89 this build accepts the
     draft and reaches 55% acceptance, then faults in the CUDA softmax path
-    after a few minutes, so the recipe ships without speculative decoding. A
-    verified portable runtime archive is extracted into /opt/llama-runtime in
-    the writable container layer, then the launcher execs upstream
-    llama-server. Model weights and llama.cpp are Apache-2.0 and MIT.
+    after a few minutes, so the recipe ships without speculative decoding.
+    Long-context retrieval is also limited: on this build the checkpoint emits
+    blank or looping completions for prompts above roughly 5k tokens, so the
+    declared capacity stays at 32k and callers should keep prompts shorter
+    until an engine fix lands. A verified portable runtime archive is extracted
+    into /opt/llama-runtime in the writable container layer, then the launcher
+    execs upstream llama-server. Model weights and llama.cpp are Apache-2.0
+    and MIT.
   license: Apache-2.0 AND MIT
   source:
     url: https://github.com/unslothai/llama.cpp
@@ -70,9 +74,9 @@ parameters:
     type: int
     default: 32768
     min: 4096
-    max: 131072
+    max: 32768
     group: Capacity
-    description: Total llama-server KV capacity, divided evenly across the parallel slots; automatic fitting is disabled. Set 131072 with one slot for the longest single request.
+    description: Total llama-server KV capacity, divided evenly across the parallel slots; automatic fitting is disabled. Prompts above roughly 5k tokens are unreliable on this engine build.
   - name: max_concurrent_requests
     type: int
     default: 4
