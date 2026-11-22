@@ -1,0 +1,196 @@
+apiVersion: localmodelworks/v1alpha1
+kind: Recipe
+metadata:
+  name: inkling2-mini-llamacpp-rtx4090
+  version: 1.0.0
+  model: Inkling-2-Mini
+  engine: llama.cpp
+  description: >-
+    Inkling 2 Mini UD-Q4_K_XL, the only 4-bit path that fits one 24 GB RTX 4090
+    (sm_89). The workload is pinned to accelerator index 1 so it never shares a
+    host with the RTX PRO 6000 deployment on index 0, and it serves on port
+    8001. Unsloth b12588-mix-c0c3de8 runs with GPU-resident layers, mmap
+    loading (measured 1.29k tok/s prefill against 0.44k with --load-mode none;
+    the clean page cache is reclaimable under memory pressure), explicit
+    context sizing and flash attention. The checkpoint
+    keeps its hybrid sliding-window attention: 20 of 24 layers are 1024-token
+    SWA, so only four layers grow with context and long contexts stay cheap.
+    Its bundled DSpark drafter is not used: on sm_89 this build accepts the
+    draft and reaches 55% acceptance, then faults in the CUDA softmax path
+    after a few minutes, so the recipe ships without speculative decoding. A
+    verified portable runtime archive is extracted into /opt/llama-runtime in
+    the writable container layer, then the launcher execs upstream
+    llama-server. Model weights and llama.cpp are Apache-2.0 and MIT.
+  license: Apache-2.0 AND MIT
+  source:
+    url: https://github.com/unslothai/llama.cpp
+    revision: "e854428673114be17c32272440a43f4b4ebd20b8"
+    path: .
+# Model license at the pinned revision:
+# https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/blob/ae9327c5fbc7333116ba32eee78bb5d2bbefae4f/README.md
+# Release notes for b12588-mix-c0c3de8 (Inkling 2 and DSpark support):
+# https://github.com/unslothai/llama.cpp/releases/tag/b12588-mix-c0c3de8
+compatibility:
+  nodeCount: 1
+  accelerator:
+    vendor: nvidia
+    architectures: [sm_89]
+    count: 1
+    minMemoryBytes: 25000000000
+artifacts:
+  - name: model
+    kind: file
+    sizeBytes: 17629759456
+    source:
+      type: file
+      identity: https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/ae9327c5fbc7333116ba32eee78bb5d2bbefae4f/Inkling-2-Mini-UD-Q4_K_XL.gguf
+      digest: sha256:e62d463c135ffe283df8d94b279a96ca145ac128b52ce854478613045bf4de15
+    mount: /var/lib/lmw/artifacts/model/Inkling-2-Mini-UD-Q4_K_XL.gguf
+    validation: file
+  - name: runtime_archive
+    kind: file
+    sizeBytes: 419623585
+    source:
+      type: file
+      identity: https://github.com/unslothai/llama.cpp/releases/download/b12588-mix-c0c3de8/app-b12588-mix-c0c3de8-linux-x64-cuda13-portable.tar.gz
+      digest: sha256:6c1985d2d75c9cc6b299891d557aca70843ba5ccb68f14863a50687048cfdd48
+    mount: /var/lib/lmw/artifacts/llama-b12588-cuda13.tar.gz
+    validation: file
+  - name: openmp_runtime
+    kind: file
+    sizeBytes: 148062
+    source:
+      type: file
+      identity: https://security.ubuntu.com/ubuntu/pool/main/g/gcc-14/libgomp1_14.2.0-4ubuntu2~24.04.1_amd64.deb
+      digest: sha256:e8a95ec58125b4933597f30ff56c2ae10edf90f287262e366d4b6edea3019144
+    mount: /var/lib/lmw/artifacts/libgomp1.deb
+    validation: file
+parameters:
+  - name: context_length
+    type: int
+    default: 32768
+    min: 4096
+    max: 131072
+    group: Capacity
+    description: Total llama-server KV capacity, divided evenly across the parallel slots; automatic fitting is disabled. Set 131072 with one slot for the longest single request.
+  - name: max_concurrent_requests
+    type: int
+    default: 4
+    min: 1
+    max: 8
+    group: Capacity
+    description: Server slots; each gets context_length divided by this value. Four slots measured 131 tok/s aggregate against 61 for one.
+  - name: temperature
+    type: float
+    default: 1.0
+    min: 0
+    max: 2
+    group: Sampling
+    description: Upstream recommended sampling for Inkling 2; requests may override it.
+  - name: top_p
+    type: float
+    default: 1.0
+    min: 0
+    max: 1
+    group: Sampling
+  - name: top_k
+    type: int
+    default: 0
+    min: 0
+    max: 1000
+    group: Sampling
+  - name: min_p
+    type: float
+    default: 0.0
+    min: 0
+    max: 1
+    group: Sampling
+  - name: presence_penalty
+    type: float
+    default: 0.0
+    min: -2
+    max: 2
+    group: Sampling
+  - name: repeat_penalty
+    type: float
+    default: 1.0
+    min: 0.1
+    max: 2
+    group: Sampling
+  - name: reasoning_effort
+    type: enum
+    default: xhigh
+    enum: [low, medium, high, xhigh]
+    group: Reasoning
+    description: Default thinking effort; requests may lower it, and the template's floor is 0.0.
+workloads:
+  - image:
+      reference: docker.io/nvidia/cuda:13.0.2-runtime-ubuntu24.04
+      digest: sha256:121b25126d81cddeae4c048aa46e94050514ca6b8609a124027b38073e7ef4b6
+    command: [/lmw/assets/launch.sh]
+    args:
+      - --model
+      - ${artifact.model.path}
+      - --load-mode
+      - mmap
+      - -ngl
+      - "99"
+      - --flash-attn
+      - "on"
+      - --fit
+      - "off"
+      - --jinja
+      - --ctx-size
+      - ${setting.context_length}
+      - --parallel
+      - ${setting.max_concurrent_requests}
+      - --temp
+      - ${setting.temperature}
+      - --top-p
+      - ${setting.top_p}
+      - --top-k
+      - ${setting.top_k}
+      - --min-p
+      - ${setting.min_p}
+      - --presence-penalty
+      - ${setting.presence_penalty}
+      - --repeat-penalty
+      - ${setting.repeat_penalty}
+      - --reasoning-effort
+      - ${setting.reasoning_effort}
+      - --alias
+      - inkling-2-mini
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8001"
+      - --metrics
+      - --perf
+    devices:
+      accelerator:
+        indices: [1]
+    networkMode: bridge
+    permissions: [rootfs.write]
+    ports:
+      - container: 8001
+        host: 8001
+        protocol: tcp
+    resources:
+      shmBytes: 67108864
+      pids: 1024
+    readiness:
+      httpGet:
+        path: /health
+        port: 8001
+      intervalSeconds: 30
+      timeoutSeconds: 10
+      failureThreshold: 30
+    verify:
+      httpGet:
+        path: /v1/models
+        port: 8001
+      expect:
+        statusCode: 200
+        bodyContains: inkling-2-mini
+assets:
+  - launch.sh
