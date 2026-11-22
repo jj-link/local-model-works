@@ -9,10 +9,11 @@ metadata:
     Inkling 2 Mini UD-Q4_K_XL, the only 4-bit path that fits one 24 GB RTX 4090
     (sm_89). The workload is pinned to accelerator index 1 so it never shares a
     host with the RTX PRO 6000 deployment on index 0, and it serves on port
-    8001. Unsloth b12588-mix-c0c3de8 runs with GPU-resident layers, mmap
-    loading (measured 1.29k tok/s prefill against 0.44k with --load-mode none;
-    the clean page cache is reclaimable under memory pressure), explicit
-    context sizing and flash attention. The checkpoint
+    8001. Unsloth b12588-mix-c0c3de8 runs with GPU-resident layers, no-mmap
+    loading (the 17.6 GB file is not left in the page cache on a 31 GB WSL
+    host; measured 0.44k tok/s prefill against 1.29k with mmap, accepted for
+    accuracy: 90-95% GSM8K against 80% with mmap on the same 40 problems),
+    explicit context sizing and flash attention. The checkpoint
     keeps its hybrid sliding-window attention: 20 of 24 layers are 1024-token
     SWA, so only four layers grow with context and long contexts stay cheap.
     Its bundled DSpark drafter is not used: on sm_89 this build accepts the
@@ -136,7 +137,7 @@ workloads:
       - --model
       - ${artifact.model.path}
       - --load-mode
-      - mmap
+      - none
       - -ngl
       - "99"
       - --flash-attn
