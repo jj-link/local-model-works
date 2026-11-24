@@ -2,7 +2,7 @@ apiVersion: localmodelworks/v1alpha1
 kind: Recipe
 metadata:
   name: glm53-exlr8-gr8-spark-tp4
-  version: 1.1.0
+  version: 2.3.0
   model: GLM-5.3
   engine: gr8
   description: >-
@@ -12,8 +12,8 @@ metadata:
     and /health on port 8888. The ranks find each other through PEERS, the
     selected roce fabric's addresses in placement order; there is no SSH
     between them. The deployment uses all four Sparks exclusively: nothing
-    else can run on them. It never downloads: the gr8 v1.0.1 image must
-    already be on every Spark (Compose never pulls it), and the model parts,
+    else can run on them. It never downloads: the gr8 image compose.yaml pins
+    must already be on every Spark (Compose never pulls it), and the model parts,
     the DFlash2 drafter, the generation cache and the compact TP=4 copies must
     already be in the GR8_CACHE host directory each Spark binds; LMW creates
     no volume. The release and drafter are pinned to the Hugging Face commits
@@ -21,12 +21,12 @@ metadata:
     on every Spark and waits up to GR8_STOP_GRACE (150 s) for gr8's orderly
     quit. The DFlash2 drafter is licensed CC BY-NC-ND 4.0: non-commercial use
     only.
-  # Recipe repository: MIT ("gr8 engine contributors"). Engine gr8 v1.0.1 (6333c78a4ab4cfedc706793d689f54858c576d84): MIT.
+  # Recipe repository: MIT ("gr8 engine contributors"). Engine gr8 v1.1.1 (a3f44a075854fc9af0ed56c6d43f7739705bc871): MIT.
   # Weights kindlingai/glm-5.3-exlr8-k2-k3-k4: GLM-5.3 License. Drafter incoai/GLM-5.3-DFlash2: CC BY-NC-ND 4.0 (non-commercial).
   license: MIT
   source:
     url: https://github.com/kindlingai/glm-5.3-exlr8-4x-spark
-    revision: "e5a193b54eeba9facacbf2467fe11fd8b1d8fcf1"
+    revision: "1e1ca7ee8ac4fd6b3756b6969109449c2d6ec8cd"
     path: .
 compatibility:
   nodeCount: 4
@@ -60,7 +60,7 @@ parameters:
     max: 1048576
     label: Max Model Len
     group: Capacity
-    description: gr8 MAX_MODEL_LEN, the longest single request (prompt + max_tokens) the API accepts. The shared KV pool (CAP) is unchanged, so a lower value keeps one session from reserving the whole pool. Unset keeps gr8's default, CAP less the guard rows (485,362 with KV_FORMAT=fp8, 513,522 with int4).
+    description: gr8 MAX_MODEL_LEN, the longest single request (prompt + max_tokens) the API accepts. The shared KV pool (CAP) is unchanged, so a lower value keeps one session from reserving the whole pool. Unset keeps upstream's .env.example line, MAX_MODEL_LEN=1048576 (the full 1M context in the 1,130,496-token int4 pool).
 workloads:
   - ranks: [0, 1, 2, 3]
     upstream:
@@ -73,7 +73,7 @@ workloads:
       stopTimeoutSeconds: 180
     env:
       GR8_MODEL: glm53
-      MODEL: "https://huggingface.co/kindlingai/glm-5.3-exlr8-k2-k3-k4@a36ae4680871ffa6412061d5daf66c4d4ad5802c"
+      MODEL: "https://huggingface.co/kindlingai/glm-5.3-exlr8-k2-k3-k4@3e388b45b26ca4558351d22994afcfc85b99af74"
       DRAFTER: "https://huggingface.co/incoai/GLM-5.3-DFlash2@425aa615ce320caac34400208b30808c8f14f76c"
       PEERS: "${cluster.node.0.fabric.node_addr},${cluster.node.1.fabric.node_addr},${cluster.node.2.fabric.node_addr},${cluster.node.3.fabric.node_addr}"
       PORT: "8888"
@@ -81,7 +81,7 @@ workloads:
       GR8_HOME: "${setting.gr8_home}"
       KV_STORE: ""
       GR8_STOP_GRACE: "150s"
-      GR8_IMAGE: "ghcr.io/kindlingai/gr8:v1.0.1"
+      GR8_IMAGE: "ghcr.io/kindlingai/gr8:v1.1.1"
       MAX_MODEL_LEN: "${setting.max_model_len}"
     permissions: [host.upstream-exec]
     ports:

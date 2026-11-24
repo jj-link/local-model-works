@@ -2,6 +2,7 @@ package repositorycompiler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -17,12 +18,28 @@ const glm53GR8Family = "glm53-exlr8-gr8-spark-tp4"
 
 func glm53GR8Source(t *testing.T) recipe.RepositorySource {
 	t.Helper()
-	return recipe.RepositorySource{URL: GLM53GR8RepositoryURL, Path: ".", CommitSHA: "e5a193b54eeba9facacbf2467fe11fd8b1d8fcf1", RepositoryID: repositoryID(t, GLM53GR8RepositoryURL)}
+	return recipe.RepositorySource{URL: GLM53GR8RepositoryURL, Path: ".", CommitSHA: "1e1ca7ee8ac4fd6b3756b6969109449c2d6ec8cd", RepositoryID: repositoryID(t, GLM53GR8RepositoryURL)}
 }
 
 // The fixture holds the pinned commit's compose.yaml, .env.example and LICENSE.
 func glm53GR8Fixture(name string) ([]byte, error) {
 	return os.ReadFile(filepath.Join("testdata", glm53GR8Family, name))
+}
+
+// glm53GR8LegacyFamily is the same project at e5a193b5, which the installed
+// 2.2.0 was compiled from: gr8 v1.0.1 and the a36ae468 release. It also holds
+// that installed manifest, read from the controller's library.
+const glm53GR8LegacyFamily = "glm53-exlr8-gr8-spark-tp4-e5a193b5"
+
+func glm53GR8LegacySource(t *testing.T) recipe.RepositorySource {
+	t.Helper()
+	source := glm53GR8Source(t)
+	source.CommitSHA = "e5a193b54eeba9facacbf2467fe11fd8b1d8fcf1"
+	return source
+}
+
+func glm53GR8LegacyFixture(name string) ([]byte, error) {
+	return os.ReadFile(filepath.Join("testdata", glm53GR8LegacyFamily, name))
 }
 
 // glm53GR8Mutated serves the fixture with one replacement in compose.yaml.
@@ -88,7 +105,7 @@ func TestGLM53GR8PinnedCompiler(t *testing.T) {
 	}
 	wantEnv := map[string]string{
 		"GR8_MODEL":      "glm53",
-		"MODEL":          "https://huggingface.co/kindlingai/glm-5.3-exlr8-k2-k3-k4@a36ae4680871ffa6412061d5daf66c4d4ad5802c",
+		"MODEL":          "https://huggingface.co/kindlingai/glm-5.3-exlr8-k2-k3-k4@3e388b45b26ca4558351d22994afcfc85b99af74",
 		"DRAFTER":        "https://huggingface.co/incoai/GLM-5.3-DFlash2@425aa615ce320caac34400208b30808c8f14f76c",
 		"PEERS":          "${cluster.node.0.fabric.node_addr},${cluster.node.1.fabric.node_addr},${cluster.node.2.fabric.node_addr},${cluster.node.3.fabric.node_addr}",
 		"PORT":           "8888",
@@ -96,26 +113,40 @@ func TestGLM53GR8PinnedCompiler(t *testing.T) {
 		"GR8_HOME":       "${setting.gr8_home}",
 		"KV_STORE":       "",
 		"GR8_STOP_GRACE": "150s",
-		"GR8_IMAGE":      "ghcr.io/kindlingai/gr8:v1.0.1",
-		"EXTRA_ENV":      "${setting.extra_env}",
-		"VARIANT":        "${setting.variant}",
-		"KV_FORMAT":      "${setting.kv_format}",
-		"HF_TOKEN":       "${setting.hf_token}",
+		"GR8_IMAGE":      "ghcr.io/kindlingai/gr8:v1.1.1",
 		"MAX_MODEL_LEN":  "${setting.max_model_len}",
+		"VARIANT":        "${setting.variant}",
+		"HF_TOKEN":       "${setting.hf_token}",
+	}
+	// Every other active .env.example line is a setting whose default is
+	// upstream's measured 1M-context serve, as JSON.
+	measured := map[string]string{
+		"KV_FORMAT": `"int4"`, "KVB": `"bf16"`, "CAP": "1130496", "SHARE_LIMIT": "32768", "SESS": "8",
+		"MTP": "2", "MTP_LASTROW": "1", "DRAFT_HEAD2": "1", "L2PF": "31", "MTP_L2PF": "3", "PF_GEMMF32": "1",
+		"DFL_REUSE_MIN": "0", "MOE_UNION_CAP": "48",
+		"EXTRA_ENV": `"GR8_KV_SHARE_PAGES=1 GR8_GEN_CACHE=/var/lib/gr8/cache/gen-cache GR8_QUIT_FAST=1 GR8_LOAD_COMPACT=/var/lib/gr8/cache/compact-tp4 GR8_LOAD_MERGE_KB=1"`,
+	}
+	for name := range measured {
+		wantEnv[name] = "${setting." + strings.ToLower(name) + "}"
 	}
 	if !reflect.DeepEqual(workload.Env, wantEnv) {
 		t.Fatalf("environment bindings = %v, want %v", workload.Env, wantEnv)
+	}
+	for name, want := range measured {
+		p := manifest.ParameterByName(strings.ToLower(name))
+		if p == nil || p.Optional {
+			t.Fatalf("%s must be a setting with upstream's default: %+v", name, p)
+		}
+		if got, err := json.Marshal(p.Default); err != nil || string(got) != want {
+			t.Fatalf("%s default = %s, want upstream's %s", name, got, want)
+		}
 	}
 	for _, name := range []string{"gr8_cache", "gr8_home"} {
 		if p := manifest.ParameterByName(name); p == nil || p.Optional || p.Default != nil || p.Format != "path" {
 			t.Fatalf("operator cache path %s must be a required path setting: %+v", name, p)
 		}
 	}
-	if p := manifest.ParameterByName("extra_env"); p == nil || p.Optional ||
-		p.Default != "GR8_GEN_CACHE=/var/lib/gr8/cache/gen-cache GR8_QUIT_FAST=1 GR8_LOAD_COMPACT=/var/lib/gr8/cache/compact-tp4 GR8_LOAD_MERGE_KB=1" {
-		t.Fatalf("EXTRA_ENV must default to the measured fast-restart settings: %+v", p)
-	}
-	for _, name := range []string{"variant", "kv_format", "hf_token"} {
+	for _, name := range []string{"variant", "hf_token"} {
 		if p := manifest.ParameterByName(name); p == nil || !p.Optional || p.Default != nil {
 			t.Fatalf("%s must be an optional setting that keeps gr8's default: %+v", name, p)
 		}
@@ -123,10 +154,11 @@ func TestGLM53GR8PinnedCompiler(t *testing.T) {
 	if p := manifest.ParameterByName("hf_token"); !p.Sensitive {
 		t.Fatal("HF_TOKEN must be sensitive")
 	}
+	// Unset, the agent keeps upstream's MAX_MODEL_LEN=1048576 line.
 	if p := manifest.ParameterByName("max_model_len"); p == nil || !p.Optional || p.Default != nil || p.Type != "int" {
-		t.Fatalf("max_model_len must be an optional int setting that keeps gr8's default: %+v", p)
+		t.Fatalf("max_model_len must be an optional int setting that keeps upstream's line: %+v", p)
 	}
-	if len(manifest.Parameters) != 7 {
+	if len(manifest.Parameters) != 3+len(measured)+2 {
 		t.Fatalf("unexpected settings: %+v", manifest.Parameters)
 	}
 	// The cache paths are bind-mount sources: never relative, ~ or named volumes.
@@ -144,12 +176,82 @@ func TestGLM53GR8PinnedCompiler(t *testing.T) {
 	}
 }
 
+// TestGLM53GR8CompilesUpdateAcrossRevisions is the compile
+// CompileRepositoryUpdate runs for the installed 2.2.0: e5a193b5 as the
+// saved-override baseline, then the target, both with this compiler. The
+// baseline must reproduce the installed manifest, or preserveSavedPackage reads
+// its v1.0.1 pins as saved changes and keeps them over the target's.
+func TestGLM53GR8CompilesUpdateAcrossRevisions(t *testing.T) {
+	installed := glm53GR8LegacySource(t)
+	compiler, ok := NewRegistry(mustValidator(t)).LookupUpstream(installed)
+	if !ok {
+		t.Fatal("kindlingai GLM-5.3 Compose project is unsupported")
+	}
+	base, err := compiler.CompileRetained(context.Background(), installed, glm53GR8LegacyFixture, nil)
+	if err != nil {
+		t.Fatalf("compile installed revision %s: %v", installed.CommitSHA, err)
+	}
+	savedRaw, err := glm53GR8LegacyFixture("saved-manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := recipe.Parse(savedRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseManifest, err := recipe.Parse(base.ConfigJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(baseManifest.Parameters, saved.Parameters) || !reflect.DeepEqual(baseManifest.Workloads, saved.Workloads) {
+		t.Fatalf("the installed revision compiles to different settings or bindings than the saved %s package:\n%s", saved.Metadata.Version, base.ConfigJSON)
+	}
+	// The update overwrites provenance, version and the authored description;
+	// every other field must match.
+	normalized := func(raw []byte) map[string]any {
+		t.Helper()
+		var document map[string]any
+		if err := json.Unmarshal(raw, &document); err != nil {
+			t.Fatal(err)
+		}
+		metadata := document["metadata"].(map[string]any)
+		for _, key := range []string{"version", "description", "source"} {
+			delete(metadata, key)
+		}
+		return document
+	}
+	if !reflect.DeepEqual(normalized(base.ConfigJSON), normalized(savedRaw)) {
+		t.Fatalf("the installed revision compiles to a manifest that differs from the saved %s package beyond provenance, version and description", saved.Metadata.Version)
+	}
+	previous := &recipe.RecipeDetail{Recipe: recipe.Recipe{Version: saved.Metadata.Version}}
+	target, err := compiler.CompileRetained(context.Background(), glm53GR8Source(t), glm53GR8Fixture, previous)
+	if err != nil {
+		t.Fatalf("compile target revision: %v", err)
+	}
+	targetManifest, err := recipe.Parse(target.ConfigJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if targetManifest.Metadata.Version != "2.3.0" || targetManifest.Metadata.Source.Revision != "1e1ca7ee8ac4fd6b3756b6969109449c2d6ec8cd" {
+		t.Fatalf("target is %s at %s, want 2.3.0 at 1e1ca7ee", targetManifest.Metadata.Version, targetManifest.Metadata.Source.Revision)
+	}
+	env := targetManifest.Workloads[0].Env
+	if env["GR8_IMAGE"] != "ghcr.io/kindlingai/gr8:v1.1.1" ||
+		env["MODEL"] != "https://huggingface.co/kindlingai/glm-5.3-exlr8-k2-k3-k4@3e388b45b26ca4558351d22994afcfc85b99af74" {
+		t.Fatalf("the target must pin gr8 v1.1.1 and the 3e388b45 release: %v", env)
+	}
+	if targetManifest.ParameterByName("max_model_len").Description == glm53GR8MaxModelLenLegacy {
+		t.Fatal("the target kept the 2.2.0 max_model_len text, which describes gr8's default instead of upstream's 1M line")
+	}
+}
+
 func TestGLM53GR8ComposeLifecycleRejectsUnreviewedProjects(t *testing.T) {
 	source := glm53GR8Source(t)
 	compiler, _ := NewRegistry(mustValidator(t)).LookupUpstream(source)
-	const image = "${GR8_IMAGE:-ghcr.io/kindlingai/gr8:v1.0.1@sha256:02e44b9fc971f2acffe117df50de1be829462453287aab2c1d61a31a55738c0b}"
+	const image = "${GR8_IMAGE:-ghcr.io/kindlingai/gr8:v1.1.1@sha256:fa5c9f66fbfa55d162782578b3262893b782e6365a76562bcab951b54acc6d96}"
 	for name, reader := range map[string]func(string) ([]byte, error){
-		"unpinned image":         glm53GR8Mutated(t, image, "${GR8_IMAGE:-ghcr.io/kindlingai/gr8:v1.0.1}"),
+		"unpinned image":         glm53GR8Mutated(t, image, "${GR8_IMAGE:-ghcr.io/kindlingai/gr8:v1.1.1}"),
+		"legacy tag, new digest": glm53GR8Mutated(t, image, "${GR8_IMAGE:-ghcr.io/kindlingai/gr8:v1.0.1@sha256:"+strings.Repeat("0", 64)+"}"),
 		"other pinned image":     glm53GR8Mutated(t, image, "${GR8_IMAGE:-ghcr.io/kindlingai/gr8:v1.0.2@sha256:"+strings.Repeat("0", 64)+"}"),
 		"missing container_name": glm53GR8Mutated(t, "    container_name: glm53-4x-spark\n", ""),
 		"renamed container":      glm53GR8Mutated(t, "container_name: glm53-4x-spark", "container_name: glm53-other"),
@@ -204,7 +306,7 @@ func TestGLM53GR8ComposeLifecycleRequiresReviewedCommands(t *testing.T) {
 		})
 	}
 	manifest := configurationTemplate(t, glm53GR8Family)
-	manifest.Workloads[0].Env["GR8_IMAGE"] = "ghcr.io/kindlingai/gr8:v1.0.1@sha256:02e44b9fc971f2acffe117df50de1be829462453287aab2c1d61a31a55738c0b"
+	manifest.Workloads[0].Env["GR8_IMAGE"] = "ghcr.io/kindlingai/gr8:v1.1.1@sha256:fa5c9f66fbfa55d162782578b3262893b782e6365a76562bcab951b54acc6d96"
 	if err := verifyLifecycle(manifest, glm53GR8Fixture); err != nil {
 		t.Fatalf("the full pinned reference must stay accepted: %v", err)
 	}

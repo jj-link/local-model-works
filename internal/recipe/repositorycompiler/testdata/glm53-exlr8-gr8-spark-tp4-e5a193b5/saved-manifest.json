@@ -1,0 +1,161 @@
+{
+ "apiVersion": "localmodelworks/v1alpha1",
+ "artifacts": [],
+ "compatibility": {
+  "accelerator": {
+   "architectures": [
+    "sm_121"
+   ],
+   "count": 1,
+   "vendor": "nvidia"
+  },
+  "fabric": {
+   "transport": "roce"
+  },
+  "nodeCount": 4
+ },
+ "kind": "Recipe",
+ "metadata": {
+  "description": "Runs kindlingai's pinned compose.yaml, unchanged, on all four 128 GB GB10 Sparks at TP=4: every Spark runs docker compose up -d --pull never with the same .env, and rank 0 (the first PEERS address) serves the OpenAI API and /health on port 8888. The ranks find each other through PEERS, the selected roce fabric's addresses in placement order; there is no SSH between them. The deployment uses all four Sparks exclusively: nothing else can run on them. It never downloads: the gr8 v1.0.1 image must already be on every Spark (Compose never pulls it), and the model parts, the DFlash2 drafter, the generation cache and the compact TP=4 copies must already be in the GR8_CACHE host directory each Spark binds; LMW creates no volume. The release and drafter are pinned to the Hugging Face commits those caches hold. The SSD KV store is off. Stop runs docker compose down on every Spark and waits up to GR8_STOP_GRACE (150 s) for gr8's orderly quit. The DFlash2 drafter is licensed CC BY-NC-ND 4.0: non-commercial use only.",
+  "engine": "gr8",
+  "license": "MIT",
+  "model": "GLM-5.3",
+  "name": "glm53-exlr8-gr8-spark-tp4",
+  "source": {
+   "path": ".",
+   "revision": "e5a193b54eeba9facacbf2467fe11fd8b1d8fcf1",
+   "url": "https://github.com/kindlingai/glm-5.3-exlr8-4x-spark"
+  },
+  "version": "2.2.0"
+ },
+ "parameters": [
+  {
+   "description": "Host directory each Spark binds as /var/lib/gr8/cache, at the same absolute path on all four (for example /home/jjlink/gr8/cache). It must already hold that rank's model part, the drafter, gen-cache and compact-tp4, owned by uid 1000; gr8 fetches any part it lacks. The value is not expanded, so ~ is not supported.",
+   "format": "path",
+   "group": "Memory and caches",
+   "label": "GR8 Cache",
+   "minLength": 1,
+   "name": "gr8_cache",
+   "type": "string"
+  },
+  {
+   "description": "Host directory each Spark binds as /var/lib/gr8/home for gr8's logs and state (out/supervisor.log), at the same absolute path on all four (for example /home/jjlink/gr8/home), owned by uid 1000. The value is not expanded, so ~ is not supported.",
+   "format": "path",
+   "group": "Memory and caches",
+   "label": "GR8 Home",
+   "minLength": 1,
+   "name": "gr8_home",
+   "type": "string"
+  },
+  {
+   "description": "gr8 MAX_MODEL_LEN, the longest single request (prompt + max_tokens) the API accepts. The shared KV pool (CAP) is unchanged, so a lower value keeps one session from reserving the whole pool. Unset keeps gr8's default, CAP less the guard rows (485,362 with KV_FORMAT=fp8, 513,522 with int4).",
+   "group": "Capacity",
+   "label": "Max Model Len",
+   "max": 1048576,
+   "min": 4096,
+   "name": "max_model_len",
+   "optional": true,
+   "type": "int"
+  },
+  {
+   "description": ".env.example: VARIANT. The exlr8 width manifest. Unset: home at TP=4, 5 and 6, bit225 at TP=3. `gr8 knobs VARIANT` lists the others. Unset preserves the upstream default (including computed values).",
+   "group": "Runtime",
+   "label": "Variant",
+   "name": "variant",
+   "optional": true,
+   "type": "string"
+  },
+  {
+   "description": ".env.example: KV_FORMAT. KV format. Unset at TP=4: int4 (513,536-token pool). fp8 gives the earlier default (485,376-token pool). Unset preserves the upstream default (including computed values).",
+   "group": "Runtime",
+   "label": "KV Format",
+   "name": "kv_format",
+   "optional": true,
+   "type": "string"
+  },
+  {
+   "description": ".env.example: HF_TOKEN. Sent only to Hugging Face, for a gated or private repo. Unset preserves the upstream default (including computed values).",
+   "group": "Authentication",
+   "label": "HF Token",
+   "name": "hf_token",
+   "optional": true,
+   "sensitive": true,
+   "type": "string"
+  },
+  {
+   "default": "GR8_GEN_CACHE=/var/lib/gr8/cache/gen-cache GR8_QUIT_FAST=1 GR8_LOAD_COMPACT=/var/lib/gr8/cache/compact-tp4 GR8_LOAD_MERGE_KB=1",
+   "description": ".env.example: EXTRA_ENV. --- fast restarts --------------------------------------------------------------------------------------------------- GR8_GEN_CACHE: the loader keeps the tensors it computes at load and reads them back at the next boot. GR8_LOAD_COMPACT + GR8_LOAD_MERGE_KB=1: the loader reads dense per-rank copies of its expert ranges, once `docker compose run --rm gr8 prepare` has written them (about 70 GiB a box beside the release). Until then the loader reads the release as before. TP=4 only: remove the two compact settings for another box count.",
+   "group": "Runtime",
+   "label": "Extra Env",
+   "name": "extra_env",
+   "type": "string"
+  }
+ ],
+ "workloads": [
+  {
+   "env": {
+    "DRAFTER": "https://huggingface.co/incoai/GLM-5.3-DFlash2@425aa615ce320caac34400208b30808c8f14f76c",
+    "EXTRA_ENV": "${setting.extra_env}",
+    "GR8_CACHE": "${setting.gr8_cache}",
+    "GR8_HOME": "${setting.gr8_home}",
+    "GR8_IMAGE": "ghcr.io/kindlingai/gr8:v1.0.1",
+    "GR8_MODEL": "glm53",
+    "GR8_STOP_GRACE": "150s",
+    "HF_TOKEN": "${setting.hf_token}",
+    "KV_FORMAT": "${setting.kv_format}",
+    "KV_STORE": "",
+    "MAX_MODEL_LEN": "${setting.max_model_len}",
+    "MODEL": "https://huggingface.co/kindlingai/glm-5.3-exlr8-k2-k3-k4@a36ae4680871ffa6412061d5daf66c4d4ad5802c",
+    "PEERS": "${cluster.node.0.fabric.node_addr},${cluster.node.1.fabric.node_addr},${cluster.node.2.fabric.node_addr},${cluster.node.3.fabric.node_addr}",
+    "PORT": "8888",
+    "VARIANT": "${setting.variant}"
+   },
+   "permissions": [
+    "host.upstream-exec"
+   ],
+   "ports": [
+    {
+     "container": 8888,
+     "host": 8888,
+     "protocol": "tcp"
+    }
+   ],
+   "ranks": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "readiness": {
+    "httpGet": {
+     "method": "GET",
+     "path": "/health",
+     "port": 8888
+    },
+    "timeoutSeconds": 5
+   },
+   "upstream": {
+    "containers": [
+     "glm53-4x-spark"
+    ],
+    "envFile": ".env",
+    "envFormat": "shell",
+    "envTemplate": ".env.example",
+    "start": [
+     "docker",
+     "compose",
+     "up",
+     "-d",
+     "--pull",
+     "never"
+    ],
+    "stop": [
+     "docker",
+     "compose",
+     "down"
+    ],
+    "stopTimeoutSeconds": 180
+   }
+  }
+ ]
+}

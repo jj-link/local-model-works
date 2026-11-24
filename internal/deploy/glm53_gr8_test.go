@@ -27,7 +27,7 @@ func compileGLM53GR8(t *testing.T) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := recipe.RepositorySource{URL: repositorycompiler.GLM53GR8RepositoryURL, Path: ".", CommitSHA: "e5a193b54eeba9facacbf2467fe11fd8b1d8fcf1", RepositoryID: id}
+	source := recipe.RepositorySource{URL: repositorycompiler.GLM53GR8RepositoryURL, Path: ".", CommitSHA: "1e1ca7ee8ac4fd6b3756b6969109449c2d6ec8cd", RepositoryID: id}
 	compiler, ok := repositorycompiler.NewRegistry(validator).LookupUpstream(source)
 	if !ok {
 		t.Fatal("GLM-5.3 Compose project is not registered")
@@ -99,7 +99,7 @@ func TestGLM53GR8FourSparkPlanStartAndStop(t *testing.T) {
 	for key, want := range map[string]string{
 		"PEERS": "10.10.0.14,10.10.0.11,10.10.0.12,10.10.0.13", "PORT": "8888",
 		"GR8_CACHE": "/home/jjlink/gr8/cache", "GR8_HOME": "/home/jjlink/gr8/home",
-		"KV_STORE": "", "GR8_STOP_GRACE": "150s", "GR8_IMAGE": "ghcr.io/kindlingai/gr8:v1.0.1",
+		"KV_STORE": "", "GR8_STOP_GRACE": "150s", "GR8_IMAGE": "ghcr.io/kindlingai/gr8:v1.1.1",
 	} {
 		if got, ok := environment[key]; !ok || got != want {
 			t.Fatalf("%s = %q, want %q", key, got, want)

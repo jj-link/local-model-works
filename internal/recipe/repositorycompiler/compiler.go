@@ -202,6 +202,11 @@ func (c *UpstreamCompiler) CompileRetained(_ context.Context, source recipe.Repo
 			}
 		}
 	}
+	if manifest.Metadata.Name == glm53GR8Template {
+		if err := glm53GR8Legacy(manifest, readSource); err != nil {
+			return nil, err
+		}
+	}
 	if err := verifyLifecycle(manifest, readSource); err != nil {
 		return nil, err
 	}

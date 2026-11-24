@@ -17,17 +17,32 @@ import (
 )
 
 // glm53WorkingEnv is the .env every Spark runs the pinned GLM-5.3 Compose
-// project with today, outside LMW.
+// project with: upstream's measured serve, with LMW's peers, port, caches,
+// fast restarts and image tag.
 const glm53WorkingEnv = `GR8_MODEL=glm53
-MODEL=https://huggingface.co/kindlingai/glm-5.3-exlr8-k2-k3-k4@a36ae4680871ffa6412061d5daf66c4d4ad5802c
+MODEL=https://huggingface.co/kindlingai/glm-5.3-exlr8-k2-k3-k4@3e388b45b26ca4558351d22994afcfc85b99af74
 DRAFTER=https://huggingface.co/incoai/GLM-5.3-DFlash2@425aa615ce320caac34400208b30808c8f14f76c
+KV_FORMAT=int4
+KVB=bf16
+CAP=1130496
+MAX_MODEL_LEN=1048576
+SHARE_LIMIT=32768
+SESS=8
+MTP=2
+MTP_LASTROW=1
+DRAFT_HEAD2=1
+L2PF=31
+MTP_L2PF=3
+PF_GEMMF32=1
+DFL_REUSE_MIN=0
+MOE_UNION_CAP=48
 PEERS=10.10.0.14,10.10.0.11,10.10.0.12,10.10.0.13
 PORT=8888
 GR8_CACHE=/home/jjlink/gr8/cache
 GR8_HOME=/home/jjlink/gr8/home
-EXTRA_ENV="GR8_GEN_CACHE=/var/lib/gr8/cache/gen-cache GR8_QUIT_FAST=1 GR8_LOAD_COMPACT=/var/lib/gr8/cache/compact-tp4 GR8_LOAD_MERGE_KB=1"
+EXTRA_ENV="GR8_KV_SHARE_PAGES=1 GR8_GEN_CACHE=/var/lib/gr8/cache/gen-cache GR8_QUIT_FAST=1 GR8_LOAD_COMPACT=/var/lib/gr8/cache/compact-tp4 GR8_LOAD_MERGE_KB=1"
 GR8_STOP_GRACE=150s
-GR8_IMAGE=ghcr.io/kindlingai/gr8:v1.0.1
+GR8_IMAGE=ghcr.io/kindlingai/gr8:v1.1.1
 `
 
 // composeDotenv reads a .env the way Compose does for the values used here:
@@ -61,8 +76,8 @@ func composeDotenv(t *testing.T, content string) map[string]string {
 }
 
 // The controller renders the compiled recipe for each rank and the agent
-// writes it over the pinned .env.example: every Spark must get the .env the
-// fleet runs today, with the KV store off instead of absent.
+// writes it over the pinned .env.example: every Spark must get the same .env,
+// with the KV store off instead of absent.
 func TestGLM53ComposeEnvironmentMatchesFleet(t *testing.T) {
 	validator, err := recipe.NewValidator()
 	if err != nil {
@@ -72,7 +87,7 @@ func TestGLM53ComposeEnvironmentMatchesFleet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := recipe.RepositorySource{URL: repositorycompiler.GLM53GR8RepositoryURL, Path: ".", CommitSHA: "e5a193b54eeba9facacbf2467fe11fd8b1d8fcf1", RepositoryID: id}
+	source := recipe.RepositorySource{URL: repositorycompiler.GLM53GR8RepositoryURL, Path: ".", CommitSHA: "1e1ca7ee8ac4fd6b3756b6969109449c2d6ec8cd", RepositoryID: id}
 	compiler, ok := repositorycompiler.NewRegistry(validator).LookupUpstream(source)
 	if !ok {
 		t.Fatal("GLM-5.3 Compose project is not registered")
@@ -102,7 +117,7 @@ func TestGLM53ComposeEnvironmentMatchesFleet(t *testing.T) {
 		added    map[string]string
 	}{
 		{name: "defaults"},
-		// MAX_MODEL_LEN is not in .env.example: a set value is appended for gr8's launcher.
+		// A set value replaces upstream's MAX_MODEL_LEN=1048576 line.
 		{name: "max_model_len", settings: map[string]any{"max_model_len": 262144}, added: map[string]string{"MAX_MODEL_LEN": "262144"}},
 	} {
 		supplied := map[string]any{"gr8_cache": "/home/jjlink/gr8/cache", "gr8_home": "/home/jjlink/gr8/home"}

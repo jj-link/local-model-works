@@ -13,7 +13,7 @@ name: glm53-4x-spark
 services:
   gr8:
     # The engine pin: one gr8 image, by tag and digest (kindling.json "engine" names the same one).
-    image: ${GR8_IMAGE:-ghcr.io/kindlingai/gr8:v1.0.1@sha256:02e44b9fc971f2acffe117df50de1be829462453287aab2c1d61a31a55738c0b}
+    image: ${GR8_IMAGE:-ghcr.io/kindlingai/gr8:v1.1.1@sha256:fa5c9f66fbfa55d162782578b3262893b782e6365a76562bcab951b54acc6d96}
     container_name: glm53-4x-spark
     # The launcher's options, from .env. Optional: options can also come on the command line of `run`.
     env_file:
