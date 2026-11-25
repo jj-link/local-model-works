@@ -119,6 +119,8 @@ func TestGLM53ComposeEnvironmentMatchesFleet(t *testing.T) {
 		{name: "defaults"},
 		// A set value replaces upstream's MAX_MODEL_LEN=1048576 line.
 		{name: "max_model_len", settings: map[string]any{"max_model_len": 262144}, added: map[string]string{"MAX_MODEL_LEN": "262144"}},
+		// DEFAULT_MAX_TOKENS is not in upstream's .env.example: a set value is appended.
+		{name: "default_max_tokens", settings: map[string]any{"default_max_tokens": 65536}, added: map[string]string{"DEFAULT_MAX_TOKENS": "65536"}},
 	} {
 		supplied := map[string]any{"gr8_cache": "/home/jjlink/gr8/cache", "gr8_home": "/home/jjlink/gr8/home"}
 		for key, value := range tc.settings {

@@ -2,7 +2,7 @@ apiVersion: localmodelworks/v1alpha1
 kind: Recipe
 metadata:
   name: glm53-exlr8-gr8-spark-tp4
-  version: 2.3.0
+  version: 2.4.0
   model: GLM-5.3
   engine: gr8
   description: >-
@@ -61,6 +61,14 @@ parameters:
     label: Max Model Len
     group: Capacity
     description: gr8 MAX_MODEL_LEN, the longest single request (prompt + max_tokens) the API accepts. The shared KV pool (CAP) is unchanged, so a lower value keeps one session from reserving the whole pool. Unset keeps upstream's .env.example line, MAX_MODEL_LEN=1048576 (the full 1M context in the 1,130,496-token int4 pool).
+  - name: default_max_tokens
+    type: int
+    optional: true
+    min: 1
+    max: 1048576
+    label: Default Max Tokens
+    group: Capacity
+    description: gr8 DEFAULT_MAX_TOKENS, the max_tokens a chat request gets when it names none, capped by the room the context leaves (for example 65536). It is not in upstream's .env.example, so a set value is appended to .env. Unset keeps gr8's default.
 workloads:
   - ranks: [0, 1, 2, 3]
     upstream:
@@ -83,6 +91,7 @@ workloads:
       GR8_STOP_GRACE: "150s"
       GR8_IMAGE: "ghcr.io/kindlingai/gr8:v1.1.1"
       MAX_MODEL_LEN: "${setting.max_model_len}"
+      DEFAULT_MAX_TOKENS: "${setting.default_max_tokens}"
     permissions: [host.upstream-exec]
     ports:
       - container: 8888

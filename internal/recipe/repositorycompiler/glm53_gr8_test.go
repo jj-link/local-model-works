@@ -104,19 +104,20 @@ func TestGLM53GR8PinnedCompiler(t *testing.T) {
 		}
 	}
 	wantEnv := map[string]string{
-		"GR8_MODEL":      "glm53",
-		"MODEL":          "https://huggingface.co/kindlingai/glm-5.3-exlr8-k2-k3-k4@3e388b45b26ca4558351d22994afcfc85b99af74",
-		"DRAFTER":        "https://huggingface.co/incoai/GLM-5.3-DFlash2@425aa615ce320caac34400208b30808c8f14f76c",
-		"PEERS":          "${cluster.node.0.fabric.node_addr},${cluster.node.1.fabric.node_addr},${cluster.node.2.fabric.node_addr},${cluster.node.3.fabric.node_addr}",
-		"PORT":           "8888",
-		"GR8_CACHE":      "${setting.gr8_cache}",
-		"GR8_HOME":       "${setting.gr8_home}",
-		"KV_STORE":       "",
-		"GR8_STOP_GRACE": "150s",
-		"GR8_IMAGE":      "ghcr.io/kindlingai/gr8:v1.1.1",
-		"MAX_MODEL_LEN":  "${setting.max_model_len}",
-		"VARIANT":        "${setting.variant}",
-		"HF_TOKEN":       "${setting.hf_token}",
+		"GR8_MODEL":          "glm53",
+		"MODEL":              "https://huggingface.co/kindlingai/glm-5.3-exlr8-k2-k3-k4@3e388b45b26ca4558351d22994afcfc85b99af74",
+		"DRAFTER":            "https://huggingface.co/incoai/GLM-5.3-DFlash2@425aa615ce320caac34400208b30808c8f14f76c",
+		"PEERS":              "${cluster.node.0.fabric.node_addr},${cluster.node.1.fabric.node_addr},${cluster.node.2.fabric.node_addr},${cluster.node.3.fabric.node_addr}",
+		"PORT":               "8888",
+		"GR8_CACHE":          "${setting.gr8_cache}",
+		"GR8_HOME":           "${setting.gr8_home}",
+		"KV_STORE":           "",
+		"GR8_STOP_GRACE":     "150s",
+		"GR8_IMAGE":          "ghcr.io/kindlingai/gr8:v1.1.1",
+		"MAX_MODEL_LEN":      "${setting.max_model_len}",
+		"DEFAULT_MAX_TOKENS": "${setting.default_max_tokens}",
+		"VARIANT":            "${setting.variant}",
+		"HF_TOKEN":           "${setting.hf_token}",
 	}
 	// Every other active .env.example line is a setting whose default is
 	// upstream's measured 1M-context serve, as JSON.
@@ -158,7 +159,11 @@ func TestGLM53GR8PinnedCompiler(t *testing.T) {
 	if p := manifest.ParameterByName("max_model_len"); p == nil || !p.Optional || p.Default != nil || p.Type != "int" {
 		t.Fatalf("max_model_len must be an optional int setting that keeps upstream's line: %+v", p)
 	}
-	if len(manifest.Parameters) != 3+len(measured)+2 {
+	// Unset, gr8 keeps its own default max_tokens; set, it is appended to .env.
+	if p := manifest.ParameterByName("default_max_tokens"); p == nil || !p.Optional || p.Default != nil || p.Type != "int" {
+		t.Fatalf("default_max_tokens must be an optional int setting that keeps gr8's default: %+v", p)
+	}
+	if len(manifest.Parameters) != 3+len(measured)+3 {
 		t.Fatalf("unexpected settings: %+v", manifest.Parameters)
 	}
 	// The cache paths are bind-mount sources: never relative, ~ or named volumes.
@@ -232,8 +237,8 @@ func TestGLM53GR8CompilesUpdateAcrossRevisions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if targetManifest.Metadata.Version != "2.3.0" || targetManifest.Metadata.Source.Revision != "1e1ca7ee8ac4fd6b3756b6969109449c2d6ec8cd" {
-		t.Fatalf("target is %s at %s, want 2.3.0 at 1e1ca7ee", targetManifest.Metadata.Version, targetManifest.Metadata.Source.Revision)
+	if targetManifest.Metadata.Version != "2.4.0" || targetManifest.Metadata.Source.Revision != "1e1ca7ee8ac4fd6b3756b6969109449c2d6ec8cd" {
+		t.Fatalf("target is %s at %s, want 2.4.0 at 1e1ca7ee", targetManifest.Metadata.Version, targetManifest.Metadata.Source.Revision)
 	}
 	env := targetManifest.Workloads[0].Env
 	if env["GR8_IMAGE"] != "ghcr.io/kindlingai/gr8:v1.1.1" ||
@@ -242,6 +247,22 @@ func TestGLM53GR8CompilesUpdateAcrossRevisions(t *testing.T) {
 	}
 	if targetManifest.ParameterByName("max_model_len").Description == glm53GR8MaxModelLenLegacy {
 		t.Fatal("the target kept the 2.2.0 max_model_len text, which describes gr8's default instead of upstream's 1M line")
+	}
+	if targetManifest.ParameterByName("default_max_tokens") == nil || env["DEFAULT_MAX_TOKENS"] != "${setting.default_max_tokens}" {
+		t.Fatal("the target must offer default_max_tokens")
+	}
+	// The installed 2.3.0 has not moved upstream: its recompile is offered as
+	// 2.4.0 with the new setting.
+	recompiled, err := compiler.CompileRetained(context.Background(), glm53GR8Source(t), glm53GR8Fixture, &recipe.RecipeDetail{Recipe: recipe.Recipe{Version: "2.3.0"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recompiledManifest, err := recipe.Parse(recompiled.ConfigJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recompiledManifest.Metadata.Version != "2.4.0" || recompiledManifest.ParameterByName("default_max_tokens") == nil {
+		t.Fatalf("the 2.3.0 recompile is %s, want 2.4.0 with default_max_tokens", recompiledManifest.Metadata.Version)
 	}
 }
 

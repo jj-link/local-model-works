@@ -2,6 +2,7 @@ package repositorycompiler
 
 import (
 	"maps"
+	"slices"
 
 	"github.com/jj-link/local-model-works/internal/recipe"
 )
@@ -11,8 +12,9 @@ import (
 // the installed manifest is the baseline that distinguishes saved overrides.
 // The 2.2.0 recipe was compiled from glm-5.3-exlr8-4x-spark e5a193b5, which
 // pinned gr8 v1.0.1 and the a36ae468 release and had no MAX_MODEL_LEN line in
-// its .env.example. Its reviewed pins and text are kept so that the baseline
-// compile reproduces the installed manifest exactly.
+// its .env.example and no default_max_tokens setting. Its reviewed pins and
+// text are kept so that the baseline compile reproduces the installed manifest
+// exactly.
 
 // glm53GR8Template is the recipe the legacy pins belong to.
 const glm53GR8Template = "glm53-exlr8-gr8-spark-tp4"
@@ -53,6 +55,12 @@ func glm53GR8Legacy(manifest *recipe.Manifest, readSource func(string) ([]byte, 
 	}
 	if parameter := manifest.ParameterByName("max_model_len"); parameter != nil {
 		parameter.Description = glm53GR8MaxModelLenLegacy
+	}
+	manifest.Parameters = slices.DeleteFunc(manifest.Parameters, func(parameter recipe.Parameter) bool {
+		return parameter.Name == "default_max_tokens"
+	})
+	for i := range manifest.Workloads {
+		delete(manifest.Workloads[i].Env, "DEFAULT_MAX_TOKENS")
 	}
 	return nil
 }
