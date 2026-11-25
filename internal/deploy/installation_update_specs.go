@@ -216,25 +216,79 @@ func recoverInstallationBindings(manifest *recipe.Manifest, workload *recipe.Wor
 			if len(unknown) == 0 && template != observation.value {
 				return fmt.Errorf("frozen template has inconsistent saved values")
 			}
-			if len(unknown) != 1 || strings.Count(template, unknown[0]) != 1 {
-				continue
+			recovered, err := matchFrozenTemplate(template, observation.value, unknown)
+			if err != nil {
+				return err
 			}
-			prefix, suffix, _ := strings.Cut(template, unknown[0])
-			if !strings.HasPrefix(observation.value, prefix) || !strings.HasSuffix(observation.value, suffix) || len(observation.value) < len(prefix)+len(suffix) {
-				return fmt.Errorf("frozen template does not match %s", unknown[0])
-			}
-			value := observation.value[len(prefix) : len(observation.value)-len(suffix)]
-			if previous, ok := bindings[unknown[0]]; ok {
-				if previous != value {
-					return fmt.Errorf("frozen template has inconsistent binding %s", unknown[0])
+			for token, value := range recovered {
+				if previous, ok := bindings[token]; ok {
+					if previous != value {
+						return fmt.Errorf("frozen template has inconsistent binding %s", token)
+					}
+					continue
 				}
-				continue
+				bindings[token] = value
+				changed = true
 			}
-			bindings[unknown[0]] = value
-			changed = true
 		}
 	}
 	return nil
+}
+
+// matchFrozenTemplate recovers each unknown token's value from a frozen value.
+// One token takes whatever lies between the literal prefix and suffix. Several
+// tokens, such as a PEERS list of every rank's fabric address, are recovered
+// only when non-empty literal text separates each pair: a token then ends at
+// the first occurrence of the literal that follows it. A template that repeats
+// a token or places two tokens side by side is ambiguous and yields nothing.
+func matchFrozenTemplate(template, value string, unknown []string) (map[string]string, error) {
+	if len(unknown) == 0 {
+		return nil, nil
+	}
+	type occurrence struct {
+		token string
+		at    int
+	}
+	occurrences := make([]occurrence, 0, len(unknown))
+	for _, token := range unknown {
+		if strings.Count(template, token) != 1 {
+			return nil, nil
+		}
+		occurrences = append(occurrences, occurrence{token, strings.Index(template, token)})
+	}
+	slices.SortFunc(occurrences, func(a, b occurrence) int { return a.at - b.at })
+	literals := make([]string, 0, len(occurrences)+1)
+	start := 0
+	for _, o := range occurrences {
+		literals = append(literals, template[start:o.at])
+		start = o.at + len(o.token)
+	}
+	literals = append(literals, template[start:])
+	for _, between := range literals[1 : len(literals)-1] {
+		if between == "" {
+			return nil, nil
+		}
+	}
+	mismatch := fmt.Errorf("frozen template does not match %s", strings.Join(unknown, ", "))
+	suffix := literals[len(literals)-1]
+	if !strings.HasPrefix(value, literals[0]) || !strings.HasSuffix(value, suffix) || len(value) < len(literals[0])+len(suffix) {
+		return nil, mismatch
+	}
+	rest := value[len(literals[0]) : len(value)-len(suffix)]
+	recovered := make(map[string]string, len(occurrences))
+	for i, o := range occurrences {
+		if i == len(occurrences)-1 {
+			recovered[o.token] = rest
+			break
+		}
+		end := strings.Index(rest, literals[i+1])
+		if end < 0 {
+			return nil, mismatch
+		}
+		recovered[o.token] = rest[:end]
+		rest = rest[end+len(literals[i+1]):]
+	}
+	return recovered, nil
 }
 
 func installationSpecDigests(specs map[string][]recipe.InstallationUpdateSpec) map[string]string {

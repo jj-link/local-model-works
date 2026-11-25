@@ -181,3 +181,40 @@ func TestGLM53GR8FourSparkPlanStartAndStop(t *testing.T) {
 		t.Fatalf("stop reached %v, want all four Sparks", stopped)
 	}
 }
+
+// A package update rebuilds each Spark's .env from the installation's frozen
+// inputs. PEERS holds every rank's fabric address in one value, so each
+// address must be recovered from it, not looked up on the current fabric.
+func TestGLM53GR8InstallationUpdateRecoversPeers(t *testing.T) {
+	ctx := context.Background()
+	manifest := compileGLM53GR8(t)
+	h := newFourSparkHarness(t, "recipe-glm53-gr8", manifest, runtime.UpstreamProtocolFeature, runtime.UpstreamConfigurationProtocolFeature, runtime.UpstreamStopTimeoutProtocolFeature)
+	request := glm53GR8Request()
+	request.Parameters["default_max_tokens"] = 65536
+	if _, err := h.createReviewed(ctx, CreateRequest{RecipeDigest: request.RecipeDigest, Placements: request.Placements, Parameters: request.Parameters}); err != nil {
+		t.Fatal(err)
+	}
+	waitAcquisition(t, h.svc)
+	target, err := recipe.Parse(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, spark := range dsgb10Sparks {
+		inputs, err := h.svc.installationUpdateSpecs(ctx, spark.node, "sha256:target", target)
+		if err != nil {
+			t.Fatalf("%s: %v", spark.node, err)
+		}
+		if len(inputs) != 1 {
+			t.Fatalf("%s: installations = %d", spark.node, len(inputs))
+		}
+		var spec runtime.ContainerSpec
+		if err := json.Unmarshal(inputs[0].Spec, &spec); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"PEERS=10.10.0.14,10.10.0.11,10.10.0.12,10.10.0.13", "DEFAULT_MAX_TOKENS=65536"} {
+			if !slices.Contains(spec.Env, want) {
+				t.Fatalf("%s: rebuilt .env lacks %s: %v", spark.node, want, spec.Env)
+			}
+		}
+	}
+}
