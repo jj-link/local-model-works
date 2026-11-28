@@ -716,3 +716,48 @@ finally:
 		t.Fatalf("router metrics regression: %v\n%s", err, output)
 	}
 }
+
+func TestRouterReleasesSlotWhenClientDisappears(t *testing.T) {
+	cmd := exec.Command("python3", "-c", `
+import socket, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+scope = {"__name__": "router_test"}
+exec(sys.argv[1], scope)
+member_gone = threading.Event()
+class Streaming(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(200)
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        try:
+            for _ in range(200):
+                self.wfile.write(b"5\r\nhello\r\n")
+                self.wfile.flush()
+                time.sleep(0.05)
+        except OSError:
+            member_gone.set()
+    def log_message(self, *args):
+        pass
+member = ThreadingHTTPServer(("127.0.0.1", 0), Streaming)
+threading.Thread(target=member.serve_forever, daemon=True).start()
+router = scope["Router"]([scope["Backend"]("http://127.0.0.1:%d" % member.server_port)], 4)
+front = ThreadingHTTPServer(("127.0.0.1", 0), scope["make_handler"](router, 30))
+threading.Thread(target=front.serve_forever, daemon=True).start()
+client = socket.create_connection(("127.0.0.1", front.server_port))
+body = b'{"messages":[{"role":"user","content":"hi"}]}'
+client.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body))
+assert client.recv(4096), "no stream"
+assert router.backends[0].in_flight == 1
+client.close()
+deadline = time.time() + 5
+while time.time() < deadline and router.backends[0].in_flight:
+    time.sleep(0.05)
+assert router.backends[0].in_flight == 0, "slot still counted after the client left"
+assert member_gone.wait(5), "member kept generating for a client that left"
+`, routerScript)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("router client-loss regression: %v\n%s", err, output)
+	}
+}

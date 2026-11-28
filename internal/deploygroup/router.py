@@ -24,19 +24,29 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOP_HEADERS = {'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
                'te', 'trailers', 'transfer-encoding', 'upgrade', 'content-length', 'host'}
-# A member that loses power never closes its connections; without probes a
-# streaming request would wait out the whole timeout and keep its slot counted.
+# A peer that vanishes (a member losing power, a client whose network drops)
+# never closes its connection. Without these limits a streaming request would
+# wait out the whole timeout, or TCP's ~15-minute retransmission give-up, and
+# keep its slot counted. Keepalive probes catch an idle dead peer;
+# TCP_USER_TIMEOUT catches one that stops acknowledging data we sent it.
 KEEPALIVE_IDLE, KEEPALIVE_INTERVAL, KEEPALIVE_COUNT = 30, 10, 3
+UNACKED_TIMEOUT_MS = 60000
+
+
+def detect_dead_peer(sock):
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    if hasattr(socket, 'TCP_KEEPIDLE'):
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, KEEPALIVE_IDLE)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, KEEPALIVE_INTERVAL)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, KEEPALIVE_COUNT)
+    if hasattr(socket, 'TCP_USER_TIMEOUT'):
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, UNACKED_TIMEOUT_MS)
 
 
 class KeepAliveConnection(http.client.HTTPConnection):
     def connect(self):
         super().connect()
-        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-        if hasattr(socket, 'TCP_KEEPIDLE'):
-            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, KEEPALIVE_IDLE)
-            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, KEEPALIVE_INTERVAL)
-            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, KEEPALIVE_COUNT)
+        detect_dead_peer(self.sock)
 
 
 class Backend:
@@ -185,6 +195,10 @@ def make_handler(router, timeout):
         def log_message(self, *_):
             pass
 
+        def setup(self):
+            super().setup()
+            detect_dead_peer(self.connection)
+
         def do_GET(self):
             if self.path == '/router/status':
                 with router.lock:
@@ -238,8 +252,11 @@ def make_handler(router, timeout):
                     log('backend %s failed before response: %s' % (backend.url, exc))
                     continue
                 log('%s %s -> %s (%s, key %s)' % (self.command, self.path, backend.url, reason, key[:24]))
-                self.relay(response, backend)
-                conn.close()
+                try:
+                    self.relay(response, backend)
+                finally:
+                    # Closing stops the member generating for a client that is gone.
+                    conn.close()
                 return
             self.send_json(502, {'error': {'message': 'no backend reachable: %s' % last_error}})
 
@@ -260,8 +277,8 @@ def make_handler(router, timeout):
                     self.wfile.flush()
                 self.wfile.write(b'0\r\n\r\n')
                 self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
-                log('client disconnected while streaming from %s' % backend.url)
+            except (OSError, http.client.HTTPException) as exc:
+                log('stream from %s ended early: %s' % (backend.url, exc))
                 self.close_connection = True
 
         def send_metrics(self):
