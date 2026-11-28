@@ -14,6 +14,7 @@ import argparse
 import hashlib
 import http.client
 import json
+import socket
 import sys
 import threading
 import time
@@ -23,6 +24,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOP_HEADERS = {'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
                'te', 'trailers', 'transfer-encoding', 'upgrade', 'content-length', 'host'}
+# A member that loses power never closes its connections; without probes a
+# streaming request would wait out the whole timeout and keep its slot counted.
+KEEPALIVE_IDLE, KEEPALIVE_INTERVAL, KEEPALIVE_COUNT = 30, 10, 3
+
+
+class KeepAliveConnection(http.client.HTTPConnection):
+    def connect(self):
+        super().connect()
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        if hasattr(socket, 'TCP_KEEPIDLE'):
+            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, KEEPALIVE_IDLE)
+            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, KEEPALIVE_INTERVAL)
+            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, KEEPALIVE_COUNT)
 
 
 class Backend:
@@ -36,7 +50,7 @@ class Backend:
         self.health = None
 
     def connection(self, timeout):
-        return http.client.HTTPConnection(self.host, self.port, timeout=timeout)
+        return KeepAliveConnection(self.host, self.port, timeout=timeout)
 
 
 class Router:

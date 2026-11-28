@@ -6,6 +6,8 @@
 
 - Fix: a deployment-group member can be started, reconfigured or updated while its own group's router holds a port on one of its nodes; it was refused with a resource conflict. While a member is still starting, a router with no healthy member yet reports the group as starting, not failed.
 
+- Fix: the deployment-group router turns on TCP keepalive for its member connections, so a member that loses power is detected in about a minute. Before, its in-progress requests stayed counted for the full hour-long timeout, and the router treated that member as full and queued new chats on the other.
+
 - Change: `glm53-flash-1104-tensorfold-spark-tp4` takes a required `nfs_server`, so the API head and the Spark holding the single shared weight copy may differ.
 
 - Fix: a deployment-group router may share a source-owned node reserved by its own member, including when that member restarts. Unrelated node reservations and exact port collisions still conflict.
