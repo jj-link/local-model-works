@@ -410,6 +410,45 @@ func TestTensorFoldLanesPoolLargerThanContext(t *testing.T) {
 	assertTensorFoldRate(t, "pool KV", out.KVCacheUsageRatio, &total)
 }
 
+// Captured from the GLM-5.3-Flash tp4 server: 8 streams at 1.6–8.8% of their
+// own 524288-token windows share an engine-sized pool of 4198400 tokens. The
+// used share is the pool's, not the 35.7% sum of the stream ratios.
+func TestTensorFoldLanesKVFromEnginePool(t *testing.T) {
+	const metrics = `tensorfold:num_requests_running 8
+tensorfold:num_requests_waiting 0
+tensorfold:kv_cache_usage_perc{stream="0"} 0.026045
+tensorfold:kv_cache_usage_perc{stream="1"} 0.021509
+tensorfold:kv_cache_usage_perc{stream="2"} 0.041473
+tensorfold:kv_cache_usage_perc{stream="3"} 0.016459
+tensorfold:kv_cache_usage_perc{stream="4"} 0.077805
+tensorfold:kv_cache_usage_perc{stream="5"} 0.088009
+tensorfold:kv_cache_usage_perc{stream="6"} 0.040728
+tensorfold:kv_cache_usage_perc{stream="7"} 0.056149
+tensorfold:kv_pool_capacity_tokens{pool="main"} 4198400
+tensorfold:kv_pool_available_tokens{pool="main"} 3485184
+tensorfold:kv_pool_reclaimable_tokens{pool="main"} 0
+tensorfold:kv_pool_promised_tokens{pool="main"} 0
+`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/metrics":
+			fmt.Fprint(w, metrics)
+		case "/health":
+			fmt.Fprint(w, `{"status": "ok", "model": "GLM-5.3-Flash", "model_ids": ["GLM-5.3-Flash"], "max_batch_size": 8, "live": {"connections": 8, "waiting": 0, "decode_tokens_per_second": 35.0, "prefill_tokens_per_second": 0.0}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	target := dep("tf", portOf(srv.URL))
+	target.Parameters = map[string]any{"context": "524288", "parallel": float64(8)}
+	out := NewProber(srv.Client()).Probe(context.Background(), target)
+	used := float64(4198400-3485184) / 4198400
+	assertTensorFoldRate(t, "engine pool KV", out.KVCacheUsageRatio, &used)
+	busiest := 0.088009
+	assertTensorFoldRate(t, "busiest stream KV", out.KVCacheMaxStreamUsageRatio, &busiest)
+}
+
 func TestTensorFoldLanesHealthOptional(t *testing.T) {
 	srv := tensorFoldLanesServer(t, `{"detail":"Not Found"}`)
 	out := NewProber(srv.Client()).Probe(context.Background(), dep("tf", portOf(srv.URL)))

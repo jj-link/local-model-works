@@ -223,6 +223,7 @@ func (p *Prober) probeTensorFoldLanes(ctx context.Context, st *depState, base st
 		out.RequestsWaiting = &value
 	}
 	out.KVCacheMaxStreamUsageRatio = maxRatioGauge(body, "tensorfold:kv_cache_usage_perc")
+	out.KVCacheUsageRatio = tensorFoldPoolUsage(body)
 	if hits, ok := promSum(body, "tensorfold:prefix_cache_hits_total"); ok {
 		if queries, _ := promSum(body, "tensorfold:prefix_cache_queries_total"); queries > 0 && hits <= queries {
 			r := hits / queries
@@ -250,7 +251,7 @@ func (p *Prober) probeTensorFoldLanes(ctx context.Context, st *depState, base st
 				// Each lane's ratio is over the --context window; all lanes share
 				// one position pool of --pool (or --context), so the scaled sum is
 				// the pool's live share; kept prompts are not in it.
-				if out.KVCacheMaxStreamUsageRatio != nil {
+				if out.KVCacheUsageRatio == nil && out.KVCacheMaxStreamUsageRatio != nil {
 					if used, ok := promSum(body, "tensorfold:kv_cache_usage_perc"); ok {
 						if used *= poolShare; used <= 1 {
 							out.KVCacheUsageRatio = &used
@@ -269,6 +270,28 @@ func (p *Prober) probeTensorFoldLanes(ctx context.Context, st *depState, base st
 		}
 	}
 	return out
+}
+
+// tensorFoldPoolUsage is the share of the engine's page pool held by streams:
+// pages that are neither free nor only kept by the prompt store. Per-stream
+// ratios are over each stream's own window, so they cannot be summed into
+// the share of a pool the engine sized itself.
+func tensorFoldPoolUsage(body string) *float64 {
+	capacity, ok := promSum(body, "tensorfold:kv_pool_capacity_tokens")
+	if !ok || capacity <= 0 {
+		return nil
+	}
+	available, ok := promSum(body, "tensorfold:kv_pool_available_tokens")
+	if !ok || available < 0 {
+		return nil
+	}
+	reclaimable, _ := promSum(body, "tensorfold:kv_pool_reclaimable_tokens")
+	used := capacity - available - max(reclaimable, 0)
+	if used < 0 || used > capacity {
+		return nil
+	}
+	ratio := used / capacity
+	return &ratio
 }
 
 // lanePoolShare is context/pool for a lane server whose --pool exceeds its

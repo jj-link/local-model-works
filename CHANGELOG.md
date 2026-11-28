@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: TensorFold KV cache usage is the share of the engine's page pool in use, from `tensorfold:kv_pool_capacity_tokens`, `kv_pool_available_tokens` and `kv_pool_reclaimable_tokens`. Before, a server whose pool the engine sizes itself (no `pool` setting) showed the sum of every stream's share of its own context window: eight GLM-5.3-Flash chats at 1.6–8.8% each read 36% while 17% of the pool was in use. The per-stream sum remains the fallback for servers without pool metrics.
+
 - Feature: a deployment-group router serves `/metrics`, combining every member's Prometheus metrics with an `lmw_backend` label and `lmw_backend_up` per member. Its `/health` returns the first healthy member's TensorFold health body with `live` counters and `max_batch_size` summed over healthy members, plus `healthy_backends`, so dashboards reading TensorFold live telemetry see the whole group. A stopped group releases its router port; starting it reacquires the port.
 
 - Fix: a deployment-group member can be started, reconfigured or updated while its own group's router holds a port on one of its nodes; it was refused with a resource conflict. While a member is still starting, a router with no healthy member yet reports the group as starting, not failed.
