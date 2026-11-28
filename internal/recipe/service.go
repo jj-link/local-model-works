@@ -49,6 +49,9 @@ type RecipeSource struct {
 	Tree        string `json:"tree,omitempty"`
 	SourcePath  string `json:"source_path,omitempty"`
 	TrackingRef string `json:"tracking_ref,omitempty"`
+	// Procedure selects one maintained launch procedure of a git source
+	// that carries several (recipe metadata.source.procedure).
+	Procedure string `json:"procedure,omitempty"`
 }
 
 // Recipe is the API view (openapi Recipe).
@@ -377,6 +380,9 @@ func (s *Service) storeReviewedPack(ctx context.Context, res *PackResult, source
 
 // Import dispatches a RecipeSource.
 func (s *Service) Import(ctx context.Context, src RecipeSource) (Recipe, error) {
+	if src.Procedure != "" && src.Type != "git" {
+		return Recipe{}, fmt.Errorf("%s source: procedure applies only to git sources", src.Type)
+	}
 	switch src.Type {
 	case "local":
 		return s.importDir(ctx, src.Path, src)
@@ -657,13 +663,13 @@ func (s *Service) importGit(ctx context.Context, src RecipeSource) (Recipe, erro
 	}
 	if s.repositoryCompilers != nil {
 		repositoryID, normalizedURL, normalizedPath, identityErr := RepositoryIdentity(Source{
-			URL: src.Remote, Path: src.Path,
+			URL: src.Remote, Path: src.Path, Procedure: src.Procedure,
 		})
 		if identityErr != nil {
 			return Recipe{}, identityErr
 		}
 		repositorySource := RepositorySource{
-			RepositoryID: repositoryID, URL: normalizedURL, Path: normalizedPath,
+			RepositoryID: repositoryID, URL: normalizedURL, Path: normalizedPath, Procedure: src.Procedure,
 			CommitSHA: commit, TreeSHA: tree,
 		}
 		compiler, ok := s.repositoryCompilers.Lookup(repositorySource, tmp)

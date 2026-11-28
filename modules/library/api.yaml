@@ -1372,6 +1372,12 @@ components:
           type: string
         tree:
           type: string
+        procedure:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'
+          description: >-
+            Git sources only: selects one of several maintained launch
+            procedures in the same repository directory (for example tp4).
 
     RecipeImport:
       type: object

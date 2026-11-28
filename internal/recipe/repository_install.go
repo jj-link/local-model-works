@@ -16,8 +16,11 @@ type RepositorySource struct {
 	RepositoryID string
 	URL          string
 	Path         string
-	CommitSHA    string
-	TreeSHA      string
+	// Procedure selects one of several maintained launch procedures in the
+	// same source directory; it is part of RepositoryID.
+	Procedure string
+	CommitSHA string
+	TreeSHA   string
 }
 
 // RepositoryCompiler deterministically maps one checked-out commit to an

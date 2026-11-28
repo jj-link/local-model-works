@@ -139,6 +139,26 @@ type Deployment struct {
 	UpdatedAt         string         `json:"updated_at"`
 }
 
+type DeploymentGroup struct {
+	ID                string         `json:"id"`
+	Name              string         `json:"name"`
+	RouterNodeID      string         `json:"router_node_id"`
+	RouterPort        int64          `json:"router_port"`
+	CapacityPerMember int64          `json:"capacity_per_member"`
+	DesiredState      string         `json:"desired_state"`
+	RouterState       string         `json:"router_state"`
+	RouterDiagnostic  sql.NullString `json:"router_diagnostic"`
+	RouterSpecDigest  sql.NullString `json:"router_spec_digest"`
+	CreatedAt         string         `json:"created_at"`
+	UpdatedAt         string         `json:"updated_at"`
+}
+
+type DeploymentGroupMember struct {
+	GroupID      string `json:"group_id"`
+	DeploymentID string `json:"deployment_id"`
+	Position     int64  `json:"position"`
+}
+
 type DownloadItem struct {
 	ID                string         `json:"id"`
 	RunID             string         `json:"run_id"`

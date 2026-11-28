@@ -1,4 +1,4 @@
-import { QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as api from "~/lib/api";
 import { rangePolicy, type TelemetryRange } from "~/lib/telemetry";
 import { isRunTerminal } from "~/lib/format";
@@ -43,6 +43,8 @@ export const qk = {
   transfers: ["transfers"] as const,
   deployments: ["deployments"] as const,
   deployment: (id: string) => ["deployments", id] as const,
+  deploymentGroups: ["deployment-groups"] as const,
+  deploymentGroup: (id: string) => ["deployment-groups", id] as const,
   runs: (f: { module?: string; state?: string }) =>
     ["runs", f.module ?? "", f.state ?? ""] as const,
   run: (id: string) => ["runs", id] as const,
@@ -188,12 +190,12 @@ export function useLatestServingTelemetry() {
   });
 }
 
-export function useServingTelemetry(deploymentId: string | undefined, range: string) {
+function servingTelemetryQuery(deploymentId: string | undefined, range: string) {
   const policy = rangePolicy(range as TelemetryRange);
-  return useQuery({
+  return {
     queryKey: qk.servingTelemetry(deploymentId ?? "", range),
     enabled: !!deploymentId,
-    queryFn: ({ signal }) => {
+    queryFn: ({ signal }: { signal: AbortSignal }) => {
       const to = Math.floor(Date.now() / 1000);
       const from = to - Math.ceil(policy.windowMs / 1000);
       return api.getDeploymentTelemetry(deploymentId as string, {
@@ -206,7 +208,16 @@ export function useServingTelemetry(deploymentId: string | undefined, range: str
     },
     staleTime: LIVE,
     refetchInterval: LIVE,
-  });
+  };
+}
+
+export function useServingTelemetry(deploymentId: string | undefined, range: string) {
+  return useQuery(servingTelemetryQuery(deploymentId, range));
+}
+
+/** One serving history query per deployment, in the given order. */
+export function useServingTelemetries(deploymentIds: string[], range: string) {
+  return useQueries({ queries: deploymentIds.map((id) => servingTelemetryQuery(id, range)) });
 }
 
 export function useDeployments() {
@@ -219,6 +230,26 @@ export function useDeployment(id: string | undefined) {
     enabled: !!id,
     queryFn: ({ signal }) => api.getDeployment(id as string, { signal }),
     staleTime: LIVE,
+  });
+}
+
+/** Pass `enabled: false` when no listed deployment belongs to a group. */
+export function useDeploymentGroups({ enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: qk.deploymentGroups,
+    enabled,
+    queryFn: ({ signal }) => api.listDeploymentGroups({ signal }),
+    staleTime: LIVE,
+  });
+}
+
+export function useDeploymentGroup(id: string | undefined) {
+  return useQuery({
+    queryKey: qk.deploymentGroup(id ?? ""),
+    enabled: !!id,
+    queryFn: ({ signal }) => api.getDeploymentGroup(id as string, { signal }),
+    staleTime: LIVE,
+    refetchInterval: LIVE,
   });
 }
 
@@ -575,7 +606,7 @@ export function useStopDeployment() {
   return useMutation({
     mutationFn: (id: string) => api.stopDeployment(id),
     onSuccess: (d) => {
-      invalidates(qk.deployments)(qc);
+      invalidates(qk.deployments, qk.deploymentGroups)(qc);
       qc.setQueryData<api.Deployment>(qk.deployment(d.id), d);
     },
   });
@@ -586,7 +617,7 @@ export function useStartDeployment() {
   return useMutation({
     mutationFn: (id: string) => api.startDeployment(id),
     onSuccess: (d) => {
-      invalidates(qk.deployments)(qc);
+      invalidates(qk.deployments, qk.deploymentGroups)(qc);
       qc.setQueryData<api.Deployment>(qk.deployment(d.id), d);
     },
   });
@@ -596,7 +627,40 @@ export function useDeleteDeployment() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.deleteDeployment(id),
-    onSuccess: () => invalidates(qk.deployments)(qc),
+    onSuccess: () => invalidates(qk.deployments, qk.deploymentGroups)(qc),
+  });
+}
+
+export function useStartDeploymentGroup() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.startDeploymentGroup(id),
+    onSuccess: (g) => {
+      invalidates(qk.deployments, qk.deploymentGroups)(qc);
+      qc.setQueryData<api.DeploymentGroup>(qk.deploymentGroup(g.id), g);
+    },
+  });
+}
+
+export function useStopDeploymentGroup() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.stopDeploymentGroup(id),
+    onSuccess: (g) => {
+      invalidates(qk.deployments, qk.deploymentGroups)(qc);
+      qc.setQueryData<api.DeploymentGroup>(qk.deploymentGroup(g.id), g);
+    },
+  });
+}
+
+export function useDeleteDeploymentGroup() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.deleteDeploymentGroup(id),
+    onSuccess: (_void, id) => {
+      qc.removeQueries({ queryKey: qk.deploymentGroup(id) });
+      invalidates(qk.deployments, qk.deploymentGroups)(qc);
+    },
   });
 }
 

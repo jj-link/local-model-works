@@ -41,7 +41,10 @@ func literalSource(call *syntax.CallExpr, dir string) (string, bool) {
 	return name, true
 }
 
-func (c *configurationCollector) sourcedInputs(file *syntax.File, dir string, readSource func(string) ([]byte, error), seen map[string]bool) error {
+// sourcedInputs collects the inputs of the literal source graph of self (the
+// running script; dir is the directory of the file being read) and of a sibling
+// script self hands its lifecycle to (delegatedScript).
+func (c *configurationCollector) sourcedInputs(file *syntax.File, dir, self string, readSource func(string) ([]byte, error), seen map[string]bool) error {
 	var failure error
 	syntax.Walk(file, func(node syntax.Node) bool {
 		call, ok := node.(*syntax.CallExpr)
@@ -49,6 +52,11 @@ func (c *configurationCollector) sourcedInputs(file *syntax.File, dir string, re
 			return failure == nil
 		}
 		name, known := literalSource(call, dir)
+		dependencyDir, dependencySelf := path.Dir(name), self
+		if !known {
+			name, _, known = delegatedScript(call, map[string]string{"0": "./" + self})
+			dependencyDir, dependencySelf = path.Dir(name), name
+		}
 		if !known || seen[name] {
 			return true
 		}
@@ -64,7 +72,7 @@ func (c *configurationCollector) sourcedInputs(file *syntax.File, dir string, re
 			return false
 		}
 		c.scriptInputs(dependency, name)
-		failure = c.sourcedInputs(dependency, path.Dir(name), readSource, seen)
+		failure = c.sourcedInputs(dependency, dependencyDir, dependencySelf, readSource, seen)
 		return failure == nil
 	})
 	return failure
@@ -326,4 +334,133 @@ func sourceDirectoryWord(word *syntax.Word) (string, bool) {
 		return name, true
 	}
 	return "", false
+}
+
+// delegatedScript recognizes [exec] "$(dirname -- "$(readlink -f -- "$0")")/name"
+// (or "$(dirname "$0")/name"): the running script hands its lifecycle to a
+// sibling authored script. Only a literal name beside the running script resolves.
+func delegatedScript(call *syntax.CallExpr, scope map[string]string) (string, []*syntax.Word, bool) {
+	args := call.Args
+	if len(args) > 0 && args[0].Lit() == "exec" {
+		args = args[1:]
+	}
+	self := scope["0"]
+	if len(args) == 0 || !strings.HasPrefix(self, "./") {
+		return "", nil, false
+	}
+	var canonical bytes.Buffer
+	if err := syntax.NewPrinter().Print(&canonical, args[0]); err != nil {
+		return "", nil, false
+	}
+	text := canonical.String()
+	for _, prefix := range []string{`"$(dirname -- "$(readlink -f -- "$0")")/`, `"$(dirname "$(readlink -f "$0")")/`, `"$(dirname -- "$0")/`, `"$(dirname "$0")/`} {
+		rest, found := strings.CutPrefix(text, prefix)
+		if !found || !strings.HasSuffix(rest, `"`) {
+			continue
+		}
+		name := strings.TrimSuffix(rest, `"`)
+		if name == "" || strings.ContainsAny(name, "$`\\\"' *?[/") {
+			return "", nil, false
+		}
+		return path.Join(path.Dir(strings.TrimPrefix(self, "./")), name), args[1:], true
+	}
+	return "", nil, false
+}
+
+// delegate follows a delegatedScript: the target sees the caller's known
+// variables (it inherits the environment) and its forwarded arguments.
+func (e *lifecycleEvidence) delegate(name string, args []*syntax.Word, scope map[string]string, depth int) error {
+	if depth > 8 || e.active[name] {
+		return layoutError(name, fmt.Errorf("recursive authored lifecycle is unsupported"))
+	}
+	content, err := e.readSource(name)
+	if err != nil {
+		return layoutError(name, err)
+	}
+	file, err := parseShell(content, name)
+	if err != nil {
+		return layoutError(name, err)
+	}
+	local := make(map[string]string, len(scope))
+	for key, value := range scope {
+		if _, positional := strconv.Atoi(key); positional != nil && !strings.HasPrefix(key, "_LMW_SELF_") {
+			local[key] = value
+		}
+	}
+	local["0"], local["_LMW_SOURCE_DIR"] = "./"+name, path.Dir(name)
+	position := 1
+	for _, arg := range args {
+		if offset := forwardedPosition(arg); offset > 0 {
+			for i := offset; ; i++ {
+				value, exists := scope[strconv.Itoa(i)]
+				if !exists {
+					break
+				}
+				local[strconv.Itoa(position)] = value
+				position++
+			}
+			continue
+		}
+		if value, ok := sourceWord(arg, scope); ok {
+			local[strconv.Itoa(position)] = value
+		}
+		position++
+	}
+	e.active[name] = true
+	defer delete(e.active, name)
+	if err := e.shell(file, content, local, depth); err != nil {
+		return layoutError(name, err)
+	}
+	return nil
+}
+
+// launchConstants returns, for an entrypoint that delegates its lifecycle to a
+// sibling script, the names either assigns a constant at top level (X=1,
+// export X=1). The procedure fixes those values, so they are never settings.
+// An entrypoint without delegation reports none.
+func launchConstants(file *syntax.File, name string, readSource func(string) ([]byte, error)) (map[string]bool, error) {
+	fixed := map[string]bool{}
+	delegates := false
+	for seen := map[string]bool{name: true}; file != nil; {
+		var next string
+		for _, stmt := range file.Stmts {
+			var assigns []*syntax.Assign
+			switch cmd := stmt.Cmd.(type) {
+			case *syntax.CallExpr:
+				if len(cmd.Args) == 0 {
+					assigns = cmd.Assigns
+				} else if target, _, delegated := delegatedScript(cmd, map[string]string{"0": "./" + name}); delegated && next == "" {
+					next = target
+				}
+			case *syntax.DeclClause:
+				if cmd.Variant.Value == "export" {
+					assigns = cmd.Args
+				}
+			}
+			for _, assignment := range assigns {
+				if assignment.Name == nil || assignment.Array != nil || assignment.Append || assignment.Naked {
+					continue
+				}
+				if _, literal := constantWord(assignment.Value); literal {
+					fixed[assignment.Name.Value] = true
+				}
+			}
+		}
+		file = nil
+		if next != "" && !seen[next] {
+			delegates = true
+			seen[next], name = true, next
+			content, err := readSource(name)
+			if err != nil {
+				return nil, layoutError(name, err)
+			}
+			if file, err = parseShell(content, name); err != nil {
+				return nil, layoutError(name, err)
+			}
+		}
+	}
+	if !delegates {
+		return nil, nil
+	}
+	return fixed, nil
 }

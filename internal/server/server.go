@@ -20,6 +20,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/config"
 	"github.com/jj-link/local-model-works/internal/db"
 	"github.com/jj-link/local-model-works/internal/deploy"
+	"github.com/jj-link/local-model-works/internal/deploygroup"
 	"github.com/jj-link/local-model-works/internal/downloads"
 	"github.com/jj-link/local-model-works/internal/events"
 	"github.com/jj-link/local-model-works/internal/fabric"
@@ -105,6 +106,8 @@ func New(d Deps) *Server {
 	deploys := deploy.New(d.DB, d.Q, bus, runsSvc, nodes)
 	deploys.SetCommands(broker)
 	go deploys.RunRepositoryUpdateCoordinator(d.Ctx)
+	groups := deploygroup.New(d.DB, d.Q, bus, runsSvc, deploys, deploygroup.WorkloadContainers{Nodes: nodes, Commands: broker})
+	go groups.Run(d.Ctx)
 	fabrics := fabric.New(d.Q, bus)
 	jobsReg := jobs.New(runsSvc, runRoot, d.Ctx, d.DB, d.Q)
 	settingsReg := settings.New(d.Q)
@@ -147,7 +150,7 @@ func New(d Deps) *Server {
 	}
 	env := &moduleapi.Env{
 		Ctx: d.Ctx, Q: d.Q, DB: d.DB, Bus: bus, CA: d.CA,
-		Deploy: deploys, Fabrics: fabrics, Recipes: recipes, RecipeBuilder: builder,
+		Deploy: deploys, Groups: groups, Fabrics: fabrics, Recipes: recipes, RecipeBuilder: builder,
 		Downloads:       downloadsSvc,
 		RecipeAssistant: assistantManager, Runs: runsSvc,
 		Jobs: jobsReg, Settings: settingsReg, Secrets: box, Telemetry: telemetrySvc,
@@ -361,8 +364,9 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 
 func requiredAPITokenScope(method, path string) string {
 	relative := strings.TrimPrefix(path, "/api/v1")
-	if method == http.MethodGet && (relative == "/deployments" ||
-		(strings.HasPrefix(relative, "/deployments/") && !strings.Contains(strings.TrimPrefix(relative, "/deployments/"), "/"))) {
+	if method == http.MethodGet && (relative == "/deployments" || relative == "/deployment-groups" ||
+		(strings.HasPrefix(relative, "/deployments/") && !strings.Contains(strings.TrimPrefix(relative, "/deployments/"), "/")) ||
+		(strings.HasPrefix(relative, "/deployment-groups/") && !strings.Contains(strings.TrimPrefix(relative, "/deployment-groups/"), "/"))) {
 		return auth.ScopeDeploymentsRead
 	}
 	if method == http.MethodPost && relative == "/benchmarks" ||

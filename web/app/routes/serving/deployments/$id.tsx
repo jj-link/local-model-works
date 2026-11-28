@@ -271,7 +271,7 @@ export default function DeploymentDetailRoute() {
 
       {configure ? <DeploymentSettings key={d.id} deploymentID={d.id} /> : null}
 
-      <DeploymentLiveStats deploymentId={d.id} recipeName={d.recipe_name} observedState={d.observed_state} />
+      <DeploymentLiveStats deploymentIds={[d.id]} label={d.recipe_name ?? d.id.slice(0, 8)} href={`/serving/deployments/${d.id}`} observedState={d.observed_state} />
 
       {progressRows.length > 0 ? (
         <Section title="launch progress">

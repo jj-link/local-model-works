@@ -1,0 +1,100 @@
+apiVersion: localmodelworks/v1alpha1
+kind: Recipe
+metadata:
+  name: glm53-flash-1104-tensorfold-spark-tp4
+  version: 1.0.0
+  model: GLM-5.3-Flash
+  engine: tensorfold
+  description: >-
+    Runs the original pinned start-tp4.sh and stop-tp4.sh of Mia's AI Lab's
+    GLM-5.3-Flash 1104 recipe on the head of four 128 GB GB10 Sparks whose
+    ConnectX-7 ports share one switch (TP=4, switch mode). This is the same
+    repository and TensorFold 1.1.9 native engine lineage as the two-Spark 1104
+    recipe, saved as its own procedure so the two never share versions.
+    Upstream downloads the pinned 4 bpw EXL3 checkpoint (~164 GiB) once on the
+    head and serves it to the three workers over NFS (worker_weights must be
+    nfs or check; check requires each worker's own copy), builds the image
+    here and sends it to the workers, then launches ranks 1-3 over SSH and
+    rank 0 locally with host network. NCCL carries every exchange: the RoCE
+    ring relay is refused on a switch. Upstream labels four-Spark switch mode
+    experimental. Requires Docker/NVIDIA, an NFS server on the head, Python 3
+    and noninteractive head-to-worker SSH; allow ~40 GiB for the image on each
+    node and ~180 GiB for the checkpoint on the head. Setup may build,
+    download and export files outside the checkout. Stop interrupts requests
+    and removes all four named containers; LMW independently observes ranks
+    1-3 and verifies teardown. This binding serves on port 8888 instead of
+    upstream's 8020, which conflicts with other cluster servers. Default
+    DFlash2 is non-commercial.
+  # Upstream recipe: Apache-2.0; retain LICENSE and NOTICE.md.
+  license: Apache-2.0
+  source:
+    url: https://github.com/MiaAI-Lab/GLM-5.3-Flash-DGX-Sparks-1104
+    revision: "6c55c20da31a02d6d381a268fa42f8a9ebe0c5d2"
+    path: .
+    procedure: tp4
+compatibility:
+  nodeCount: 4
+  accelerator:
+    vendor: nvidia
+    architectures:
+      - sm_121
+    count: 1
+  fabric:
+    transport: roce
+    minBandwidthGbps: 100
+artifacts: []
+parameters:
+  - name: worker_ssh
+    type: string
+    minLength: 1
+    description: Upstream WORKER (rank 1); an existing SSH alias or user@host for the cluster's second node, reachable noninteractively from the head agent account. WORKER, WORKER2 and WORKER3 follow the cluster's rank order 1, 2, 3.
+  - name: worker2_ssh
+    type: string
+    minLength: 1
+    description: Upstream WORKER2 (rank 2); an existing SSH alias or user@host for the cluster's third node, reachable noninteractively from the head agent account.
+  - name: worker3_ssh
+    type: string
+    minLength: 1
+    description: Upstream WORKER3 (rank 3); an existing SSH alias or user@host for the cluster's fourth node, reachable noninteractively from the head agent account.
+  - name: worker_weights
+    type: enum
+    enum: [nfs, check]
+    default: nfs
+    description: Upstream WORKER_WEIGHTS at four Sparks. nfs mounts the head's checkpoint read-only on every worker over the fabric; check refuses a start unless each worker already holds the pinned checkpoint and DFlash2 weights.
+workloads:
+  - ranks: [0, 1, 2, 3]
+    upstream:
+      coordinatorRank: 0
+      start: ["./start-tp4.sh"]
+      stop: ["./stop-tp4.sh"]
+      containers: [glm53-spark]
+      containersByRank:
+        "1": [glm53-spark]
+        "2": [glm53-spark]
+        "3": [glm53-spark]
+      envFile: .env
+      envTemplate: scripts/local.sh.example
+      envFormat: literal
+    env:
+      WORKER: "${setting.worker_ssh}"
+      WORKER2: "${setting.worker2_ssh}"
+      WORKER3: "${setting.worker3_ssh}"
+      WORKER_WEIGHTS: "${setting.worker_weights}"
+      MASTER_ADDR: "${cluster.node.0.fabric.node_addr}"
+      SOCKET_IFNAME: "${cluster.node.0.fabric.interface}"
+      NFS_SERVER1: "${cluster.node.0.fabric.node_addr}"
+      NFS_SERVER2: "${cluster.node.0.fabric.node_addr}"
+      NFS_SERVER3: "${cluster.node.0.fabric.node_addr}"
+      PORT: "8888"
+      HOST: "0.0.0.0"
+    permissions: [host.upstream-exec]
+    ports:
+      - container: 8888
+        host: 8888
+        protocol: tcp
+    readiness:
+      httpGet:
+        method: GET
+        path: /health
+        port: 8888
+      timeoutSeconds: 5

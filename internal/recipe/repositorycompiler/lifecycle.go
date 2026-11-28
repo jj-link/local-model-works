@@ -491,6 +491,9 @@ func (e *lifecycleEvidence) shell(file *syntax.File, content []byte, values map[
 						failure = e.sourcedScript(name, scope, depth+1)
 					}
 				}
+				if name, args, delegated := delegatedScript(n, scope); delegated {
+					failure = e.delegate(name, args, scope, depth+1)
+				}
 				if command == "docker" {
 					failure = e.docker(n.Args[1:], scope)
 				} else if command == "env" {
@@ -514,6 +517,11 @@ func (e *lifecycleEvidence) shell(file *syntax.File, content []byte, values map[
 					}
 					remote["_LMW_REMOTE"] = "1"
 					args := n.Args[1:]
+					// A ranked helper (wssh_n <rank> <words...>) shifts its
+					// selector away before serializing the remaining words.
+					if selectors := shiftedSelectors(fn.declaration); selectors < len(args) {
+						args = args[selectors:]
+					}
 					if len(args) == 1 && arrayExpansion(args[0]) {
 						if p := simpleExpansion(args[0]); p != nil {
 							args = e.tensorfoldArrays[p.Param.Value]
@@ -826,4 +834,21 @@ func serializesPositionalSSH(fn *syntax.FuncDecl) bool {
 		return true
 	})
 	return sent
+}
+
+// shiftedSelectors counts the leading arguments a helper consumes with
+// unconditional top-level shifts before it serializes "$@".
+func shiftedSelectors(fn *syntax.FuncDecl) int {
+	block, ok := fn.Body.Cmd.(*syntax.Block)
+	if !ok {
+		return 0
+	}
+	shifted := 0
+	for _, stmt := range block.Stmts {
+		call, ok := stmt.Cmd.(*syntax.CallExpr)
+		if ok && len(call.Args) == 1 && call.Args[0].Lit() == "shift" && !stmt.Negated && !stmt.Background {
+			shifted++
+		}
+	}
+	return shifted
 }

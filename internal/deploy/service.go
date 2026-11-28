@@ -3162,6 +3162,11 @@ func (s *Service) Delete(ctx context.Context, depID string) error {
 	if err != nil {
 		return ErrUnknown
 	}
+	if group, err := s.q.DeploymentGroupForDeployment(ctx, depID); err == nil {
+		return fmt.Errorf("%w: deployment is a member of deployment group %q (%s); delete the group first", ErrConflict, group.Name, group.ID)
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	if row.DesiredState != "stopped" || row.ObservedState != "stopped" {
 		return fmt.Errorf("%w: deployment is %s/%s (delete requires stopped/stopped)", ErrState, row.DesiredState, row.ObservedState)
 	}
@@ -3335,8 +3340,10 @@ type Deployment struct {
 	ModelCapabilities string            `json:"model_capabilities,omitempty"`
 	Diagnostics       []diag.Diagnostic `json:"diagnostics,omitempty"`
 	RunID             string            `json:"run_id,omitempty"`
-	CreatedAt         string            `json:"created_at"`
-	UpdatedAt         string            `json:"updated_at"`
+	// GroupID is the deployment group this deployment is a member of.
+	GroupID   *string `json:"group_id,omitempty"`
+	CreatedAt string  `json:"created_at"`
+	UpdatedAt string  `json:"updated_at"`
 }
 
 // Get returns one deployment view.
@@ -3545,6 +3552,11 @@ func (s *Service) view(ctx context.Context, row db.Deployment) (*Deployment, err
 	}
 	if row.RunID.Valid {
 		v.RunID = row.RunID.String
+	}
+	if group, err := s.q.DeploymentGroupForDeployment(ctx, row.ID); err == nil {
+		v.GroupID = &group.ID
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("deployment group: %w", err)
 	}
 	if row.ModelCapabilities.Valid {
 		v.ModelCapabilities = row.ModelCapabilities.String

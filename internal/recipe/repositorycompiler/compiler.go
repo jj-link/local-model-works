@@ -43,6 +43,10 @@ const (
 // GLM53GR8RepositoryURL is kindlingai's four-Spark GLM-5.3 Compose project for gr8.
 const GLM53GR8RepositoryURL = "https://github.com/kindlingai/glm-5.3-exlr8-4x-spark"
 
+// GLM1104TP4Procedure selects the four-Spark switch launch (start-tp4.sh) of
+// GLM1104TensorFoldRepositoryURL; the procedure-less identity is its two-Spark start.sh.
+const GLM1104TP4Procedure = "tp4"
+
 type Compiler = recipe.RepositoryCompiler
 
 // Registry prefers upstream-authored native bundles, then reviewed source procedures.
@@ -53,22 +57,23 @@ type Registry struct {
 
 func NewRegistry(validator *recipe.Validator) *Registry {
 	registry := &Registry{validator: validator, drivers: map[string]Compiler{}}
-	for _, entry := range []struct{ url, path, template string }{
-		{QwenRepositoryURL, ".", "qwen38-27b-rtx6000pro-dflash2"},
-		{QwenDGXSparkRepositoryURL, ".", "qwen38-27b-dgx-spark-mtp"},
-		{QwenFlashNextSingleRepositoryURL, ".", "qwen38-flash-next-spark-tp1"},
-		{QwenFlashNextTensorFoldRepositoryURL, ".", "qwen38-flash-next-tensorfold-spark-tp1"},
-		{QwenTensorFoldRepositoryURL, ".", "qwen38-27b-tensorfold-spark-tp1"},
-		{DeepSeekRepositoryURL, ".", "deepseek-v4-flash-vision-exp-dspark-tp2"},
-		{QwenFlashNextRepositoryURL, ".", "qwen38-flash-next-dspark-tp2"},
-		{GLM53RepositoryURL, ".", "glm53-flash-exl3-dflash2-spark-tp2"},
-		{GLM53TensorFoldRepositoryURL, ".", "glm53-flash-exl3-tensorfold-spark-tp2"},
-		{DSV41TensorFoldRepositoryURL, ".", "dsv41-flash-1017-exl3-tensorfold-spark-tp2"},
-		{GLM1104TensorFoldRepositoryURL, ".", "glm53-flash-1104-tensorfold-spark-tp2"},
-		{DSGB10RepositoryURL, DSGB10SourcePath, "deepseek-v41-flash-dsgb10-spark-tp4"},
-		{GLM53GR8RepositoryURL, ".", "glm53-exlr8-gr8-spark-tp4"},
+	for _, entry := range []struct{ url, path, procedure, template string }{
+		{QwenRepositoryURL, ".", "", "qwen38-27b-rtx6000pro-dflash2"},
+		{QwenDGXSparkRepositoryURL, ".", "", "qwen38-27b-dgx-spark-mtp"},
+		{QwenFlashNextSingleRepositoryURL, ".", "", "qwen38-flash-next-spark-tp1"},
+		{QwenFlashNextTensorFoldRepositoryURL, ".", "", "qwen38-flash-next-tensorfold-spark-tp1"},
+		{QwenTensorFoldRepositoryURL, ".", "", "qwen38-27b-tensorfold-spark-tp1"},
+		{DeepSeekRepositoryURL, ".", "", "deepseek-v4-flash-vision-exp-dspark-tp2"},
+		{QwenFlashNextRepositoryURL, ".", "", "qwen38-flash-next-dspark-tp2"},
+		{GLM53RepositoryURL, ".", "", "glm53-flash-exl3-dflash2-spark-tp2"},
+		{GLM53TensorFoldRepositoryURL, ".", "", "glm53-flash-exl3-tensorfold-spark-tp2"},
+		{DSV41TensorFoldRepositoryURL, ".", "", "dsv41-flash-1017-exl3-tensorfold-spark-tp2"},
+		{GLM1104TensorFoldRepositoryURL, ".", "", "glm53-flash-1104-tensorfold-spark-tp2"},
+		{GLM1104TensorFoldRepositoryURL, ".", GLM1104TP4Procedure, "glm53-flash-1104-tensorfold-spark-tp4"},
+		{DSGB10RepositoryURL, DSGB10SourcePath, "", "deepseek-v41-flash-dsgb10-spark-tp4"},
+		{GLM53GR8RepositoryURL, ".", "", "glm53-exlr8-gr8-spark-tp4"},
 	} {
-		repositoryID, _, _, _ := recipe.RepositoryIdentity(recipe.Source{URL: entry.url, Path: entry.path})
+		repositoryID, _, _, _ := recipe.RepositoryIdentity(recipe.Source{URL: entry.url, Path: entry.path, Procedure: entry.procedure})
 		registry.drivers[repositoryID] = &UpstreamCompiler{validator: validator, template: entry.template}
 	}
 	nvfp4ID, _, _, _ := recipe.RepositoryIdentity(recipe.Source{URL: GLM53NVFP4RepositoryURL, Path: "."})
@@ -113,7 +118,7 @@ func (c *NativeBundleCompiler) Compile(_ context.Context, source recipe.Reposito
 		return nil, err
 	}
 	_, packed, err := recipe.PackRepositoryDir(root, c.validator, recipe.Source{
-		URL: source.URL, Path: source.Path, Revision: source.CommitSHA,
+		URL: source.URL, Path: source.Path, Revision: source.CommitSHA, Procedure: source.Procedure,
 	})
 	if err != nil {
 		return nil, err
@@ -164,7 +169,7 @@ func (c *UpstreamCompiler) CompileRetained(_ context.Context, source recipe.Repo
 	if err != nil {
 		return nil, err
 	}
-	actualRepository, _, _, err := recipe.RepositoryIdentity(recipe.Source{URL: source.URL, Path: source.Path})
+	actualRepository, _, _, err := recipe.RepositoryIdentity(recipe.Source{URL: source.URL, Path: source.Path, Procedure: source.Procedure})
 	if err != nil {
 		return nil, err
 	}

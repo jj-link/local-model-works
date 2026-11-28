@@ -19,6 +19,7 @@ import (
 	"github.com/jj-link/local-model-works/internal/commands"
 	"github.com/jj-link/local-model-works/internal/db"
 	"github.com/jj-link/local-model-works/internal/deploy"
+	"github.com/jj-link/local-model-works/internal/deploygroup"
 	"github.com/jj-link/local-model-works/internal/downloads"
 	"github.com/jj-link/local-model-works/internal/events"
 	"github.com/jj-link/local-model-works/internal/fabric"
@@ -60,22 +61,24 @@ type Descriptor struct {
 // placements/leases, secrets, and event streaming; modules add the
 // operator-facing experience on top of these services.
 type Env struct {
-	Ctx           context.Context
-	Q             *db.Queries
-	DB            *sql.DB
-	Bus           *events.EventBus
-	CA            *ca.CA
-	Deploy        *deploy.Service
-	Downloads     *downloads.Service
-	Fabrics       *fabric.Service
-	Recipes       *recipe.Service
-	RecipeBuilder *recipebuilder.Service
+	Ctx    context.Context
+	Q      *db.Queries
+	DB     *sql.DB
+	Bus    *events.EventBus
+	CA     *ca.CA
+	Deploy *deploy.Service
+	// Groups owns replica groups (deployments behind one managed router).
+	Groups          *deploygroup.Service
+	Downloads       *downloads.Service
+	Fabrics         *fabric.Service
+	Recipes         *recipe.Service
+	RecipeBuilder   *recipebuilder.Service
 	RecipeAssistant *recipeassistant.Codex
-	Runs          *runs.Service
-	Jobs          *jobs.Registry
-	Settings      *settings.Registry
-	Secrets       *auth.SecretBox
-	Telemetry     *telemetry.Service
+	Runs            *runs.Service
+	Jobs            *jobs.Registry
+	Settings        *settings.Registry
+	Secrets         *auth.SecretBox
+	Telemetry       *telemetry.Service
 	// Nodes is the live agent session registry (send workload/transfer/log
 	// commands, query online state).
 	Nodes *nodes.Registry

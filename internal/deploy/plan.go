@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/jj-link/local-model-works/internal/cjson"
+	"github.com/jj-link/local-model-works/internal/db"
 	"github.com/jj-link/local-model-works/internal/diag"
 	"github.com/jj-link/local-model-works/internal/downloads"
 	"github.com/jj-link/local-model-works/internal/inventory"
@@ -475,6 +476,22 @@ type nodeInfo struct {
 	DisplayName string
 	Status      string
 	Inventory   sql.NullString
+}
+
+// NodeAddress is the host clients use for endpoints on node, exactly as the
+// planner derives a deployment endpoint host: the advertised or first usable
+// non-loopback address, else the node's display name.
+func NodeAddress(node db.Node) string {
+	var inv *inventory.Inventory
+	if node.Inventory.Valid && node.Inventory.String != "" {
+		if err := json.Unmarshal([]byte(node.Inventory.String), &inv); err != nil {
+			inv = nil
+		}
+	}
+	if addr := firstNonLoopback(inv); addr != "" {
+		return addr
+	}
+	return node.DisplayName
 }
 
 // firstNonLoopback returns the configured serving address, or discovers a

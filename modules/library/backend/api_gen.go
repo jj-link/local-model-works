@@ -1664,7 +1664,10 @@ type RecipeRunningVersion struct {
 
 // RecipeSource defines model for RecipeSource.
 type RecipeSource struct {
-	Path      *string          `json:"path,omitempty"`
+	Path *string `json:"path,omitempty"`
+
+	// Procedure Git sources only: selects one of several maintained launch procedures in the same repository directory (for example tp4).
+	Procedure *string          `json:"procedure,omitempty"`
 	Reference *string          `json:"reference,omitempty"`
 	Remote    *string          `json:"remote,omitempty"`
 	Revision  *string          `json:"revision,omitempty"`

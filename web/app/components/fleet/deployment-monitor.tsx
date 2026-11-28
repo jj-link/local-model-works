@@ -1,9 +1,19 @@
-import { useDeployments, useServingTelemetry, useLatestServingTelemetry } from "~/lib/queries";
+import { useDeployments, useServingTelemetries, useLatestServingTelemetry } from "~/lib/queries";
 import { StatusDot } from "~/components/status-dot";
 import { EmptyState } from "~/components/empty-state";
 import { TrendChart, type TrendSeries } from "~/components/trend-chart";
-import { deploymentsOnNode, isFreshSample, TELEMETRY_RANGES, type TelemetryRange } from "~/lib/telemetry";
-import type { ServingTelemetrySample } from "~/lib/api";
+import {
+  combineLatestServing,
+  combineServingHistories,
+  deploymentsOnNode,
+  isFreshSample,
+  rangePolicy,
+  reportedCount,
+  TELEMETRY_RANGES,
+  type ServingPoint,
+  type TelemetryRange,
+} from "~/lib/telemetry";
+import type { ServingPayload, ServingTelemetrySample } from "~/lib/api";
 import { Link } from "react-router";
 import { useState } from "react";
 import { cn } from "~/lib/utils";
@@ -18,8 +28,8 @@ const formatCount = (value: number) => value.toFixed(0);
 const formatPercent = (value: number) => `${(value * 100).toFixed(1)}%`;
 
 function histSeries(
-  samples: ServingTelemetrySample[],
-  pick: (p: ServingTelemetrySample["payload"]) => number | null | undefined,
+  samples: ServingPoint[],
+  pick: (p: ServingPayload) => number | null | undefined,
 ): TrendSeries[] {
   const points: [number, number][] = [];
   for (const s of samples) {
@@ -44,7 +54,7 @@ export function DeploymentMonitor({ nodeId, range }: { nodeId: string; range: Te
       <h2 className="lmw-label">serving</h2>
       {rows.map((d) =>
         d.rankZero ? (
-          <RankZeroPanel key={d.deploymentId} deploymentId={d.deploymentId} range={range} latestQuery={latestQuery} recipeName={d.recipeName} observedState={d.observedState} />
+          <ServingPanel key={d.deploymentId} deploymentIds={[d.deploymentId]} label={d.recipeName ?? d.deploymentId.slice(0, 8)} href={`/serving/deployments/${d.deploymentId}`} range={range} latestQuery={latestQuery} observedState={d.observedState} />
         ) : (
           <WorkerRow key={`${d.deploymentId}-${d.rank}`} rank={d.rank} recipeName={d.recipeName} observedState={d.observedState} />
         ),
@@ -53,10 +63,14 @@ export function DeploymentMonitor({ nodeId, range }: { nodeId: string; range: Te
   );
 }
 
-/** The same serving panel used on fleet nodes, with its own history range. */
-export function DeploymentLiveStats({ deploymentId, recipeName, observedState }: {
-  deploymentId: string;
-  recipeName?: string;
+/**
+ * The same serving panel used on fleet nodes, with its own history range.
+ * Several deployment IDs (a replica group) render their combined telemetry.
+ */
+export function DeploymentLiveStats({ deploymentIds, label, href, observedState }: {
+  deploymentIds: string[];
+  label: string;
+  href: string;
   observedState?: string;
 }) {
   const [range, setRange] = useState<TelemetryRange>("1h");
@@ -80,7 +94,7 @@ export function DeploymentLiveStats({ deploymentId, recipeName, observedState }:
         </div>
       </header>
       <div className="p-3">
-        <RankZeroPanel deploymentId={deploymentId} range={range} latestQuery={latestQuery} recipeName={recipeName} observedState={observedState} />
+        <ServingPanel deploymentIds={deploymentIds} label={label} href={href} range={range} latestQuery={latestQuery} observedState={observedState} />
       </div>
     </section>
   );
@@ -95,21 +109,36 @@ function WorkerRow({ rank, recipeName, observedState }: { rank: number; recipeNa
   );
 }
 
-function RankZeroPanel({
-  deploymentId,
+function ServingPanel({
+  deploymentIds,
+  label,
+  href,
   range,
   latestQuery,
-  recipeName,
   observedState,
 }: {
-  deploymentId: string;
+  deploymentIds: string[];
+  label: string;
+  href: string;
   range: TelemetryRange;
   latestQuery: UseQueryResult<ServingTelemetrySample[], Error>;
-  recipeName?: string;
   observedState?: string;
 }) {
-  const samples = useServingTelemetry(deploymentId, range);
-  const latest = latestQuery.data?.find((s) => s.deployment_id === deploymentId);
+  const histories = useServingTelemetries(deploymentIds, range);
+  const bucketSeconds = rangePolicy(range).resolution === "1m" ? 60 : 5;
+  const historyData = histories.every((h) => h.data)
+    ? combineServingHistories(histories.map((h) => h.data as ServingTelemetrySample[]), bucketSeconds)
+    : undefined;
+  const samples = {
+    data: historyData,
+    isError: histories.some((h) => h.isError),
+    isPending: histories.some((h) => h.isPending),
+    refetch: () => histories.forEach((h) => void h.refetch()),
+  };
+  const group = deploymentIds.length > 1;
+  const latest = combineLatestServing(
+    latestQuery.data?.filter((s) => deploymentIds.includes(s.deployment_id)) ?? [],
+  );
   const p = latest?.payload;
   let backend = p?.available ? p.backend : undefined;
   let kvSample = p;
@@ -137,8 +166,8 @@ function RankZeroPanel({
   return (
     <div className="rounded border border-hairline p-3">
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <Link to={`/serving/deployments/${deploymentId}`} className="font-mono text-[12px] font-medium text-foreground hover:text-primary">
-          {recipeName ?? deploymentId.slice(0, 8)}
+        <Link to={href} className="font-mono text-[12px] font-medium text-foreground hover:text-primary">
+          {label}
         </Link>
         <StatusDot state={observedState} />
       </header>
@@ -149,11 +178,14 @@ function RankZeroPanel({
         ) : latestQuery.isPending ? (
           <p>Loading serving telemetry…</p>
         ) : !latest ? (
-          <p>Serving telemetry unavailable · no sample received for this deployment.</p>
+          <p>Serving telemetry unavailable · no sample received for {group ? "any member" : "this deployment"}.</p>
         ) : !p?.available ? (
           <p>Serving telemetry unavailable{p?.error_code ? ` · ${p.error_code}` : ""}{p?.error ? ` · ${p.error}` : ""}</p>
         ) : (
-          <p>{fresh ? "Live telemetry" : "Stale telemetry · values are from the last received sample"}</p>
+          <p>
+            {fresh ? "Live telemetry" : "Stale telemetry · values are from the last received sample"}
+            {group ? ` · ${latest.reporting} of ${deploymentIds.length} members reporting` : ""}
+          </p>
         )}
         {latest ? (
           <p className="mt-1">Last sample: <time dateTime={new Date(latest.ts * 1000).toISOString()}>{new Date(latest.ts * 1000).toLocaleString()}</time></p>
@@ -255,18 +287,4 @@ function sec(v: number | null | undefined): string {
 }
 function count(v: number | null | undefined): string {
   return v == null ? "—" : v.toFixed(0);
-}
-
-/** Recover omitempty zeros only for counters that the collector supports. */
-function reportedCount(p: ServingTelemetrySample["payload"], key: "requests_running" | "requests_waiting" | "slots_active" | "slots_total" | "preemptions_total"): number | null {
-  if (!p.available) return null;
-  if (p[key] != null) return p[key];
-  // A collector reports running and waiting together, and waiting survives
-  // JSON even at zero, so its presence means a zero running count is real.
-  if (key === "requests_running" && p.requests_waiting != null) return 0;
-  if (key === "requests_running" && ["vllm", "sglang", "llamacpp", "tensorfold"].includes(p.backend ?? "")) return 0;
-  if (key === "preemptions_total" && p.backend === "vllm") return 0;
-  if (key === "slots_active" && (["vllm", "sglang", "llamacpp"].includes(p.backend ?? "") || (p.slots_total ?? 0) > 0)) return 0;
-  if (key === "slots_total" && p.backend === "llamacpp") return 0;
-  return null;
 }

@@ -772,3 +772,43 @@ UPDATE api_tokens SET token_hash=?,scopes_json=?,revoked_at=NULL WHERE name=?;
 
 -- name: RevokeAPIToken :execrows
 UPDATE api_tokens SET revoked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE name=? AND revoked_at IS NULL;
+
+-- name: CreateDeploymentGroup :exec
+INSERT INTO deployment_groups (id, name, router_node_id, router_port,
+                               capacity_per_member, desired_state)
+VALUES (?, ?, ?, ?, ?, ?);
+
+-- name: AddDeploymentGroupMember :exec
+INSERT INTO deployment_group_members (group_id, deployment_id, position)
+VALUES (?, ?, ?);
+
+-- name: GetDeploymentGroup :one
+SELECT * FROM deployment_groups WHERE id = ?;
+
+-- name: ListDeploymentGroups :many
+SELECT * FROM deployment_groups ORDER BY created_at DESC, id;
+
+-- name: ListDeploymentGroupMembers :many
+SELECT group_id, deployment_id, position FROM deployment_group_members
+ORDER BY group_id, position;
+
+-- name: DeploymentGroupForDeployment :one
+SELECT g.id, g.name FROM deployment_group_members m
+JOIN deployment_groups g ON g.id = m.group_id
+WHERE m.deployment_id = ?;
+
+-- name: SetDeploymentGroupDesiredState :exec
+UPDATE deployment_groups SET desired_state = ?,
+ updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+WHERE id = ?;
+
+-- name: UpdateDeploymentGroupRouter :exec
+UPDATE deployment_groups SET router_state = ?, router_diagnostic = ?,
+ updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+WHERE id = ?;
+
+-- name: SetDeploymentGroupRouterSpec :exec
+UPDATE deployment_groups SET router_spec_digest = ? WHERE id = ?;
+
+-- name: DeleteDeploymentGroup :exec
+DELETE FROM deployment_groups WHERE id = ?;

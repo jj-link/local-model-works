@@ -215,6 +215,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/deployment-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Replica groups, each served by one managed router */
+        get: operations["listDeploymentGroups"];
+        put?: never;
+        /** Group deployments of one recipe behind a managed router */
+        post: operations["createDeploymentGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deployment-groups/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getDeploymentGroup"];
+        put?: never;
+        post?: never;
+        /** Remove the router and its port lease; member deployments are untouched */
+        delete: operations["deleteDeploymentGroup"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deployment-groups/{id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start stopped members, then the router */
+        post: operations["startDeploymentGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deployment-groups/{id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop the router, then every running member */
+        post: operations["stopDeploymentGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/deployments": {
         parameters: {
             query?: never;
@@ -1873,6 +1942,11 @@ export interface components {
             } | null;
             engine?: string;
             fabric?: string | null;
+            /**
+             * Format: uuid
+             * @description Deployment group this deployment is a member of.
+             */
+            group_id?: string | null;
             /** Format: uuid */
             id: string;
             model_capabilities?: {
@@ -1952,6 +2026,57 @@ export interface components {
                 [key: string]: string;
             };
             workload_index?: number;
+        };
+        DeploymentGroup: {
+            /** Format: date-time */
+            created_at: string;
+            /** @enum {string} */
+            desired_state: "running" | "stopped";
+            /** @description The router endpoint clients use instead of any member endpoint. */
+            endpoint?: {
+                host?: string;
+                model?: string;
+                path?: string;
+                port?: number;
+            };
+            engine?: string;
+            /** Format: uuid */
+            id: string;
+            /** @description Member deployment IDs in position order. */
+            member_ids: string[];
+            /** @description Member deployment views, same order as member_ids. */
+            members: components["schemas"]["Deployment"][];
+            name: string;
+            /** @enum {string} */
+            observed_state: "healthy" | "degraded" | "starting" | "stopping" | "stopped" | "failed";
+            recipe_digest?: string;
+            recipe_name?: string;
+            recipe_version?: string;
+            router: {
+                capacity_per_member: number;
+                diagnostic?: string;
+                /** Format: uuid */
+                node_id: string;
+                node_name?: string;
+                port: number;
+                /** @enum {string} */
+                state: "running" | "starting" | "stopped" | "failed" | "unknown";
+            };
+            /** Format: date-time */
+            updated_at: string;
+        };
+        DeploymentGroupCreateRequest: {
+            /**
+             * @description Concurrent streams per member before a request overflows to another member.
+             * @default 4
+             */
+            capacity_per_member: number;
+            /** @description Member deployments of one recipe, in routing order. */
+            deployment_ids: string[];
+            name: string;
+            /** Format: uuid */
+            router_node_id: string;
+            router_port: number;
         };
         DeploymentPlan: {
             acquisition?: components["schemas"]["RecipeDownloadPlan"];
@@ -2920,6 +3045,8 @@ export interface components {
         };
         RecipeSource: {
             path?: string;
+            /** @description Git sources only: selects one of several maintained launch procedures in the same repository directory (for example tp4). */
+            procedure?: string;
             reference?: string;
             remote?: string;
             revision?: string;
@@ -3668,6 +3795,152 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    listDeploymentGroups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deployment groups (newest first) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentGroup"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    createDeploymentGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeploymentGroupCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Deployment group created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentGroup"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    getDeploymentGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deployment group */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentGroup"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteDeploymentGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deployment group deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    startDeploymentGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deployment group starting */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentGroup"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    stopDeploymentGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deployment group stopping */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentGroup"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listDeployments: {

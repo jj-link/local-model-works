@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { Link } from "react-router";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import {
   Table,
   TableBody,
@@ -7,13 +9,86 @@ import {
   TableHeader,
   TableRow,
 } from "~/components/ui/table";
-import { useDeployments, useNodes, useRecipes, useRuns } from "~/lib/queries";
+import { useDeploymentGroups, useDeployments, useNodes, useRecipes, useRuns } from "~/lib/queries";
 import { StatTile } from "~/components/stat-tile";
 import { StatusDot } from "~/components/status-dot";
 import { EmptyState } from "~/components/empty-state";
 import { acceleratorSummary, bytes, relativeTime } from "~/lib/format";
-import type { RunState } from "~/lib/api";
-import { isCurrentDeployment } from "~/lib/telemetry";
+import type { Deployment, DeploymentGroup, RunState } from "~/lib/api";
+import { groupDeploymentRows, isCurrentDeployment, isCurrentDeploymentRow } from "~/lib/telemetry";
+
+function ActiveDeploymentRow({ d, member }: { d: Deployment; member?: boolean }) {
+  return (
+    <TableRow className={member ? "bg-raised/30" : undefined}>
+      <TableCell className={member ? "pl-9" : undefined}>
+        <Link
+          to={`/serving/deployments/${d.id}`}
+          className="font-mono text-xs text-foreground hover:text-primary"
+        >
+          {d.recipe_name}
+        </Link>
+      </TableCell>
+      <TableCell className="font-mono text-xs text-muted">
+        {d.endpoint?.model ?? <span className="text-faint">—</span>}
+      </TableCell>
+      <TableCell className="font-mono text-xs text-muted">
+        {d.endpoint ? `${d.endpoint.host ?? "0.0.0.0"}:${d.endpoint.port}` : <span className="text-faint">—</span>}
+      </TableCell>
+      <TableCell>
+        <StatusDot state={d.observed_state} />
+      </TableCell>
+      <TableCell>
+        <StatusDot state={d.desired_state === "running" ? "healthy" : "stopped"} label={d.desired_state} />
+      </TableCell>
+      <TableCell className="font-mono text-xs text-muted">
+        {relativeTime(d.updated_at)}
+      </TableCell>
+    </TableRow>
+  );
+}
+
+function ActiveGroupRows({ group, members }: { group: DeploymentGroup; members: Deployment[] }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <>
+      <TableRow>
+        <TableCell>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setExpanded((open) => !open)}
+              aria-expanded={expanded}
+              aria-label={`${expanded ? "Hide" : "Show"} members of ${group.name}`}
+              className="rounded p-0.5 text-muted hover:bg-raised hover:text-foreground"
+            >
+              {expanded ? <ChevronDown aria-hidden className="size-3.5" /> : <ChevronRight aria-hidden className="size-3.5" />}
+            </button>
+            <Link to={`/serving/groups/${group.id}`} className="font-mono text-xs text-foreground hover:text-primary">
+              {group.name}
+            </Link>
+            <span className="font-mono text-[11px] text-faint">×{members.length}</span>
+          </div>
+        </TableCell>
+        <TableCell className="font-mono text-xs text-muted">
+          {group.endpoint?.model || <span className="text-faint">—</span>}
+        </TableCell>
+        <TableCell className="font-mono text-xs text-muted">
+          {group.endpoint?.host && group.endpoint.port ? `${group.endpoint.host}:${group.endpoint.port}` : <span className="text-faint">—</span>}
+        </TableCell>
+        <TableCell>
+          <StatusDot state={group.observed_state} />
+        </TableCell>
+        <TableCell>
+          <StatusDot state={group.desired_state === "running" ? "healthy" : "stopped"} label={group.desired_state} />
+        </TableCell>
+        <TableCell className="font-mono text-xs text-muted">
+          {relativeTime(group.updated_at)}
+        </TableCell>
+      </TableRow>
+      {expanded ? members.map((d) => <ActiveDeploymentRow key={d.id} d={d} member />) : null}
+    </>
+  );
+}
 
 
 const ACTIVE_RUN_STATES: RunState[] = [
@@ -34,6 +109,8 @@ export default function DashboardRoute() {
   const nodes = nodesQ.data ?? [];
   const deployments = deploymentsQ.data ?? [];
   const activeDeployments = deployments.filter(isCurrentDeployment);
+  const groupsQ = useDeploymentGroups({ enabled: deployments.some((d) => d.group_id) });
+  const activeRows = groupDeploymentRows(deployments, groupsQ.data ?? []).filter(isCurrentDeploymentRow);
   const recipes = recipesQ.data ?? [];
   const runs = runsQ.data?.items ?? [];
 
@@ -94,7 +171,7 @@ export default function DashboardRoute() {
           <header className="lmw-panel-head">
             <h2 className="lmw-label">active deployments</h2>
           </header>
-          {activeDeployments.length === 0 ? (
+          {activeRows.length === 0 ? (
             <EmptyState
               className="m-3"
               title="No active deployments"
@@ -114,33 +191,13 @@ export default function DashboardRoute() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {activeDeployments.map((d) => (
-                    <TableRow key={d.id}>
-                      <TableCell>
-                        <Link
-                          to={`/serving/deployments/${d.id}`}
-                          className="font-mono text-xs text-foreground hover:text-primary"
-                        >
-                          {d.recipe_name}
-                        </Link>
-                      </TableCell>
-                      <TableCell className="font-mono text-xs text-muted">
-                        {d.endpoint?.model ?? <span className="text-faint">—</span>}
-                      </TableCell>
-                      <TableCell className="font-mono text-xs text-muted">
-                        {d.endpoint ? `${d.endpoint.host ?? "0.0.0.0"}:${d.endpoint.port}` : <span className="text-faint">—</span>}
-                      </TableCell>
-                      <TableCell>
-                        <StatusDot state={d.observed_state} />
-                      </TableCell>
-                      <TableCell>
-                        <StatusDot state={d.desired_state === "running" ? "healthy" : "stopped"} label={d.desired_state} />
-                      </TableCell>
-                      <TableCell className="font-mono text-xs text-muted">
-                        {relativeTime(d.updated_at)}
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                  {activeRows.map((row) =>
+                    row.kind === "group" ? (
+                      <ActiveGroupRows key={`group-${row.group.id}`} group={row.group} members={row.members} />
+                    ) : (
+                      <ActiveDeploymentRow key={row.deployment.id} d={row.deployment} />
+                    ),
+                  )}
                 </TableBody>
               </Table>
             </div>

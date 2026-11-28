@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"regexp"
@@ -45,6 +46,11 @@ func compileConfiguration(manifest *recipe.Manifest, readSource func(string) ([]
 			return layoutError(name, err)
 		}
 		collector := configurationCollector{manifest: manifest, workload: workload}
+		if manifest.Metadata.Engine == "tensorfold" {
+			if collector.reserved, err = launchConstants(file, name, readSource); err != nil {
+				return err
+			}
+		}
 		if upstream.EnvTemplate != "" {
 			template, err := readSource(upstream.EnvTemplate)
 			if err != nil {
@@ -60,7 +66,7 @@ func compileConfiguration(manifest *recipe.Manifest, readSource func(string) ([]
 		// a default from the selected model, host, or another setting at startup.
 		collector.scriptInputs(file, name)
 		if manifest.Metadata.Engine == "tensorfold" {
-			if err := collector.sourcedInputs(file, path.Dir(name), readSource, map[string]bool{name: true}); err != nil {
+			if err := collector.sourcedInputs(file, path.Dir(name), name, readSource, map[string]bool{name: true}); err != nil {
 				return err
 			}
 		}
@@ -133,8 +139,80 @@ func layoutError(path string, err error) error {
 	return &recipe.PackError{Code: "recipe.repository_layout_changed", Asset: path, Message: err.Error()}
 }
 
+// parseShell parses Bash for static analysis only. Bash expands an
+// associative-array subscript as a word (${MAP[$a $b]}), while the parser reads
+// every subscript as arithmetic and rejects the blank between two operands.
+// Only such a rejected subscript is reparsed with its top-level blanks read as
+// arithmetic commas: every byte offset and parameter expansion is kept, so
+// positions still address the original bytes. Nothing parsed here is executed.
 func parseShell(content []byte, name string) (*syntax.File, error) {
+	file, err := parseBash(content, name)
+	rewritten := content
+	for attempt := 0; err != nil && attempt < 256; attempt++ {
+		var parseErr syntax.ParseError
+		if !errors.As(err, &parseErr) || !strings.HasSuffix(strings.ReplaceAll(parseErr.Text, "`", ""), "without matching [ with ]") {
+			break
+		}
+		next, changed := wordSubscript(rewritten, int(parseErr.Pos.Offset()))
+		if !changed {
+			break
+		}
+		rewritten = next
+		var retry *syntax.File
+		if retry, err = parseBash(rewritten, name); err == nil {
+			return retry, nil
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return file, nil
+}
+
+func parseBash(content []byte, name string) (*syntax.File, error) {
 	return syntax.NewParser(syntax.Variant(syntax.LangBash), syntax.KeepComments(true)).Parse(bytes.NewReader(content), name)
+}
+
+// wordSubscript replaces the blanks between top-level operands of the
+// subscript opened at offset with commas, returning a copy.
+func wordSubscript(content []byte, offset int) ([]byte, bool) {
+	if offset < 0 || offset >= len(content) || content[offset] != '[' {
+		return content, false
+	}
+	result := append([]byte(nil), content...)
+	changed := false
+	depth := 0
+	var quote byte
+	for i := offset + 1; i < len(result); i++ {
+		c := result[i]
+		switch {
+		case quote != 0:
+			if c == '\\' && quote == '"' {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '\\':
+			i++
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '(' || c == '[' || c == '{':
+			depth++
+		case c == ')' || c == '}':
+			depth--
+		case c == ']':
+			if depth == 0 {
+				return result, changed
+			}
+			depth--
+		case c == '\n':
+			return content, false
+		case depth == 0 && (c == ' ' || c == '\t') && result[i-1] != ' ' && result[i-1] != '\t' && result[i-1] != '[' && result[i-1] != ',':
+			result[i] = ','
+			changed = true
+		}
+	}
+	return content, false
 }
 
 type configurationCollector struct {

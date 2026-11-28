@@ -86,6 +86,81 @@ func (e DeploymentCreateRequestAcquisitionPolicy) Valid() bool {
 	}
 }
 
+// Defines values for DeploymentGroupDesiredState.
+const (
+	DeploymentGroupDesiredStateRunning DeploymentGroupDesiredState = "running"
+	DeploymentGroupDesiredStateStopped DeploymentGroupDesiredState = "stopped"
+)
+
+// Valid indicates whether the value is a known member of the DeploymentGroupDesiredState enum.
+func (e DeploymentGroupDesiredState) Valid() bool {
+	switch e {
+	case DeploymentGroupDesiredStateRunning:
+		return true
+	case DeploymentGroupDesiredStateStopped:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DeploymentGroupObservedState.
+const (
+	DeploymentGroupObservedStateDegraded DeploymentGroupObservedState = "degraded"
+	DeploymentGroupObservedStateFailed   DeploymentGroupObservedState = "failed"
+	DeploymentGroupObservedStateHealthy  DeploymentGroupObservedState = "healthy"
+	DeploymentGroupObservedStateStarting DeploymentGroupObservedState = "starting"
+	DeploymentGroupObservedStateStopped  DeploymentGroupObservedState = "stopped"
+	DeploymentGroupObservedStateStopping DeploymentGroupObservedState = "stopping"
+)
+
+// Valid indicates whether the value is a known member of the DeploymentGroupObservedState enum.
+func (e DeploymentGroupObservedState) Valid() bool {
+	switch e {
+	case DeploymentGroupObservedStateDegraded:
+		return true
+	case DeploymentGroupObservedStateFailed:
+		return true
+	case DeploymentGroupObservedStateHealthy:
+		return true
+	case DeploymentGroupObservedStateStarting:
+		return true
+	case DeploymentGroupObservedStateStopped:
+		return true
+	case DeploymentGroupObservedStateStopping:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DeploymentGroupRouterState.
+const (
+	DeploymentGroupRouterStateFailed   DeploymentGroupRouterState = "failed"
+	DeploymentGroupRouterStateRunning  DeploymentGroupRouterState = "running"
+	DeploymentGroupRouterStateStarting DeploymentGroupRouterState = "starting"
+	DeploymentGroupRouterStateStopped  DeploymentGroupRouterState = "stopped"
+	DeploymentGroupRouterStateUnknown  DeploymentGroupRouterState = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the DeploymentGroupRouterState enum.
+func (e DeploymentGroupRouterState) Valid() bool {
+	switch e {
+	case DeploymentGroupRouterStateFailed:
+		return true
+	case DeploymentGroupRouterStateRunning:
+		return true
+	case DeploymentGroupRouterStateStarting:
+		return true
+	case DeploymentGroupRouterStateStopped:
+		return true
+	case DeploymentGroupRouterStateUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DeploymentPlanAcquisitionPolicy.
 const (
 	DeploymentPlanAcquisitionPolicyDownloadMissing DeploymentPlanAcquisitionPolicy = "download-missing"
@@ -436,8 +511,11 @@ type Deployment struct {
 		Path  *string `json:"path,omitempty"`
 		Port  *int    `json:"port,omitempty"`
 	} `json:"endpoint,omitempty"`
-	Engine            *string                 `json:"engine,omitempty"`
-	Fabric            *string                 `json:"fabric,omitempty"`
+	Engine *string `json:"engine,omitempty"`
+	Fabric *string `json:"fabric,omitempty"`
+
+	// GroupId Deployment group this deployment is a member of.
+	GroupId           *openapi_types.UUID     `json:"group_id,omitempty"`
 	Id                openapi_types.UUID      `json:"id"`
 	ModelCapabilities *map[string]interface{} `json:"model_capabilities,omitempty"`
 	ObservedState     DeploymentObservedState `json:"observed_state"`
@@ -512,6 +590,63 @@ type DeploymentCreateRequest struct {
 
 // DeploymentCreateRequestAcquisitionPolicy defines model for DeploymentCreateRequest.AcquisitionPolicy.
 type DeploymentCreateRequestAcquisitionPolicy string
+
+// DeploymentGroup defines model for DeploymentGroup.
+type DeploymentGroup struct {
+	CreatedAt    time.Time                   `json:"created_at"`
+	DesiredState DeploymentGroupDesiredState `json:"desired_state"`
+
+	// Endpoint The router endpoint clients use instead of any member endpoint.
+	Endpoint *struct {
+		Host  *string `json:"host,omitempty"`
+		Model *string `json:"model,omitempty"`
+		Path  *string `json:"path,omitempty"`
+		Port  *int    `json:"port,omitempty"`
+	} `json:"endpoint,omitempty"`
+	Engine *string            `json:"engine,omitempty"`
+	Id     openapi_types.UUID `json:"id"`
+
+	// MemberIds Member deployment IDs in position order.
+	MemberIds []openapi_types.UUID `json:"member_ids"`
+
+	// Members Member deployment views, same order as member_ids.
+	Members       []Deployment                 `json:"members"`
+	Name          string                       `json:"name"`
+	ObservedState DeploymentGroupObservedState `json:"observed_state"`
+	RecipeDigest  *string                      `json:"recipe_digest,omitempty"`
+	RecipeName    *string                      `json:"recipe_name,omitempty"`
+	RecipeVersion *string                      `json:"recipe_version,omitempty"`
+	Router        struct {
+		CapacityPerMember int                        `json:"capacity_per_member"`
+		Diagnostic        *string                    `json:"diagnostic,omitempty"`
+		NodeId            openapi_types.UUID         `json:"node_id"`
+		NodeName          *string                    `json:"node_name,omitempty"`
+		Port              int                        `json:"port"`
+		State             DeploymentGroupRouterState `json:"state"`
+	} `json:"router"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// DeploymentGroupDesiredState defines model for DeploymentGroup.DesiredState.
+type DeploymentGroupDesiredState string
+
+// DeploymentGroupObservedState defines model for DeploymentGroup.ObservedState.
+type DeploymentGroupObservedState string
+
+// DeploymentGroupRouterState defines model for DeploymentGroup.Router.State.
+type DeploymentGroupRouterState string
+
+// DeploymentGroupCreateRequest defines model for DeploymentGroupCreateRequest.
+type DeploymentGroupCreateRequest struct {
+	// CapacityPerMember Concurrent streams per member before a request overflows to another member.
+	CapacityPerMember *int `json:"capacity_per_member,omitempty"`
+
+	// DeploymentIds Member deployments of one recipe, in routing order.
+	DeploymentIds []openapi_types.UUID `json:"deployment_ids"`
+	Name          string               `json:"name"`
+	RouterNodeId  openapi_types.UUID   `json:"router_node_id"`
+	RouterPort    int                  `json:"router_port"`
+}
 
 // DeploymentPlan defines model for DeploymentPlan.
 type DeploymentPlan struct {
@@ -986,6 +1121,9 @@ type GetDeploymentTelemetryParams struct {
 // GetDeploymentTelemetryParamsResolution defines parameters for GetDeploymentTelemetry.
 type GetDeploymentTelemetryParamsResolution string
 
+// CreateDeploymentGroupJSONRequestBody defines body for CreateDeploymentGroup for application/json ContentType.
+type CreateDeploymentGroupJSONRequestBody = DeploymentGroupCreateRequest
+
 // CreateDeploymentJSONRequestBody defines body for CreateDeployment for application/json ContentType.
 type CreateDeploymentJSONRequestBody = DeploymentCreateRequest
 
@@ -1006,6 +1144,24 @@ type CreateLaunchProfileJSONRequestBody = LaunchProfileUpsert
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// ListDeploymentGroups Replica groups, each served by one managed router
+	// (GET /deployment-groups)
+	ListDeploymentGroups(w http.ResponseWriter, r *http.Request)
+	// CreateDeploymentGroup Group deployments of one recipe behind a managed router
+	// (POST /deployment-groups)
+	CreateDeploymentGroup(w http.ResponseWriter, r *http.Request)
+	// DeleteDeploymentGroup Remove the router and its port lease; member deployments are untouched
+	// (DELETE /deployment-groups/{id})
+	DeleteDeploymentGroup(w http.ResponseWriter, r *http.Request, id ID)
+
+	// (GET /deployment-groups/{id})
+	GetDeploymentGroup(w http.ResponseWriter, r *http.Request, id ID)
+	// StartDeploymentGroup Start stopped members, then the router
+	// (POST /deployment-groups/{id}/start)
+	StartDeploymentGroup(w http.ResponseWriter, r *http.Request, id ID)
+	// StopDeploymentGroup Stop the router, then every running member
+	// (POST /deployment-groups/{id}/stop)
+	StopDeploymentGroup(w http.ResponseWriter, r *http.Request, id ID)
 
 	// (GET /deployments)
 	ListDeployments(w http.ResponseWriter, r *http.Request)
@@ -1062,6 +1218,41 @@ type ServerInterface interface {
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
 
 type Unimplemented struct{}
+
+// ListDeploymentGroups Replica groups, each served by one managed router
+// (GET /deployment-groups)
+func (_ Unimplemented) ListDeploymentGroups(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateDeploymentGroup Group deployments of one recipe behind a managed router
+// (POST /deployment-groups)
+func (_ Unimplemented) CreateDeploymentGroup(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteDeploymentGroup Remove the router and its port lease; member deployments are untouched
+// (DELETE /deployment-groups/{id})
+func (_ Unimplemented) DeleteDeploymentGroup(w http.ResponseWriter, r *http.Request, id ID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /deployment-groups/{id})
+func (_ Unimplemented) GetDeploymentGroup(w http.ResponseWriter, r *http.Request, id ID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// StartDeploymentGroup Start stopped members, then the router
+// (POST /deployment-groups/{id}/start)
+func (_ Unimplemented) StartDeploymentGroup(w http.ResponseWriter, r *http.Request, id ID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// StopDeploymentGroup Stop the router, then every running member
+// (POST /deployment-groups/{id}/stop)
+func (_ Unimplemented) StopDeploymentGroup(w http.ResponseWriter, r *http.Request, id ID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
 
 // (GET /deployments)
 func (_ Unimplemented) ListDeployments(w http.ResponseWriter, r *http.Request) {
@@ -1171,6 +1362,138 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// ListDeploymentGroups operation middleware
+func (siw *ServerInterfaceWrapper) ListDeploymentGroups(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListDeploymentGroups(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateDeploymentGroup operation middleware
+func (siw *ServerInterfaceWrapper) CreateDeploymentGroup(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateDeploymentGroup(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteDeploymentGroup operation middleware
+func (siw *ServerInterfaceWrapper) DeleteDeploymentGroup(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteDeploymentGroup(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetDeploymentGroup operation middleware
+func (siw *ServerInterfaceWrapper) GetDeploymentGroup(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetDeploymentGroup(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartDeploymentGroup operation middleware
+func (siw *ServerInterfaceWrapper) StartDeploymentGroup(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartDeploymentGroup(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StopDeploymentGroup operation middleware
+func (siw *ServerInterfaceWrapper) StopDeploymentGroup(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StopDeploymentGroup(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // ListDeployments operation middleware
 func (siw *ServerInterfaceWrapper) ListDeployments(w http.ResponseWriter, r *http.Request) {
@@ -1750,6 +2073,24 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		ErrorHandlerFunc:   options.ErrorHandlerFunc,
 	}
 
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/deployment-groups", wrapper.ListDeploymentGroups)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/deployment-groups", wrapper.CreateDeploymentGroup)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/deployment-groups/{id}", wrapper.DeleteDeploymentGroup)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/deployment-groups/{id}", wrapper.GetDeploymentGroup)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/deployment-groups/{id}/start", wrapper.StartDeploymentGroup)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/deployment-groups/{id}/stop", wrapper.StopDeploymentGroup)
+	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/deployments", wrapper.ListDeployments)
 	})

@@ -110,7 +110,7 @@ func (s *Service) CompileRepositoryUpdate(ctx context.Context, repositoryID stri
 		if err != nil {
 			return nil, "", err
 		}
-		source := RepositorySource{RepositoryID: repositoryID, URL: repository.SourceUrl, Path: repository.SourcePath, CommitSHA: commit, TreeSHA: tree}
+		source := RepositorySource{RepositoryID: repositoryID, URL: repository.SourceUrl, Path: repository.SourcePath, Procedure: repository.Procedure, CommitSHA: commit, TreeSHA: tree}
 		compiler, ok := s.repositoryCompilers.Lookup(source, checkout)
 		if !ok {
 			return nil, "", &PackError{Code: RepositoryUnsupportedCode, Message: "the source has no native recipe bundle or supported deterministic compiler"}
@@ -171,8 +171,8 @@ func (s *Service) CompileRepositoryUpdate(ctx context.Context, repositoryID stri
 	return &RepositoryUpdateCandidate{
 		RepositoryID: repositoryID, PreviousDigest: previous.Digest, Digest: packed.ManifestDigest,
 		Manifest: manifest, packed: packed,
-		source: RecipeSource{Type: "git", Remote: repository.SourceUrl,
-			Path: repository.SourcePath, Revision: status.CandidateRevision, Tree: tree, TrackingRef: repository.TrackingRef},
+		source: RecipeSource{Type: "git", Remote: repository.SourceUrl, Path: repository.SourcePath, Procedure: repository.Procedure,
+			Revision: status.CandidateRevision, Tree: tree, TrackingRef: repository.TrackingRef},
 	}, nil
 }
 

@@ -56,6 +56,7 @@ export type TransferRequest = Schemas["TransferRequest"];
 export type TransferPreview = Schemas["TransferPreview"];
 export type Diagnostic = Schemas["Diagnostic"];
 export type Deployment = Schemas["Deployment"];
+export type DeploymentGroup = Schemas["DeploymentGroup"];
 export type DeploymentPlan = Schemas["DeploymentPlan"];
 export type DeploymentPlanRequest = Schemas["DeploymentPlanRequest"];
 export type DeploymentCreateRequest = Schemas["DeploymentCreateRequest"];
@@ -354,6 +355,21 @@ export const startDeployment = (id: string) =>
 
 export const deleteDeployment = (id: string) =>
   http.del<void>(`/deployments/${id}`);
+
+export const listDeploymentGroups = ({ signal }: Sig = {}) =>
+  http.get<DeploymentGroup[]>("/deployment-groups", { signal });
+
+export const getDeploymentGroup = (id: string, { signal }: Sig = {}) =>
+  http.get<DeploymentGroup>(`/deployment-groups/${id}`, { signal });
+
+export const startDeploymentGroup = (id: string) =>
+  http.post<DeploymentGroup>(`/deployment-groups/${id}/start`);
+
+export const stopDeploymentGroup = (id: string) =>
+  http.post<DeploymentGroup>(`/deployment-groups/${id}/stop`);
+
+export const deleteDeploymentGroup = (id: string) =>
+  http.del<void>(`/deployment-groups/${id}`);
 
 export const chatCompletions = (body: ChatRequest, { signal }: Sig = {}) =>
   http.post<ChatResponse>("/chat/completions", body, { signal });

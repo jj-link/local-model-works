@@ -121,6 +121,22 @@ func (q *Queries) ActiveLeasesWithOwners(ctx context.Context) ([]ActiveLeasesWit
 	return items, nil
 }
 
+const addDeploymentGroupMember = `-- name: AddDeploymentGroupMember :exec
+INSERT INTO deployment_group_members (group_id, deployment_id, position)
+VALUES (?, ?, ?)
+`
+
+type AddDeploymentGroupMemberParams struct {
+	GroupID      string `json:"group_id"`
+	DeploymentID string `json:"deployment_id"`
+	Position     int64  `json:"position"`
+}
+
+func (q *Queries) AddDeploymentGroupMember(ctx context.Context, arg AddDeploymentGroupMemberParams) error {
+	_, err := q.db.ExecContext(ctx, addDeploymentGroupMember, arg.GroupID, arg.DeploymentID, arg.Position)
+	return err
+}
+
 const appendEvent = `-- name: AppendEvent :one
 INSERT INTO events (type, node_id, payload) VALUES (?, ?, ?)
 RETURNING id
@@ -417,6 +433,33 @@ func (q *Queries) CreateDeployment(ctx context.Context, arg CreateDeploymentPara
 	return err
 }
 
+const createDeploymentGroup = `-- name: CreateDeploymentGroup :exec
+INSERT INTO deployment_groups (id, name, router_node_id, router_port,
+                               capacity_per_member, desired_state)
+VALUES (?, ?, ?, ?, ?, ?)
+`
+
+type CreateDeploymentGroupParams struct {
+	ID                string `json:"id"`
+	Name              string `json:"name"`
+	RouterNodeID      string `json:"router_node_id"`
+	RouterPort        int64  `json:"router_port"`
+	CapacityPerMember int64  `json:"capacity_per_member"`
+	DesiredState      string `json:"desired_state"`
+}
+
+func (q *Queries) CreateDeploymentGroup(ctx context.Context, arg CreateDeploymentGroupParams) error {
+	_, err := q.db.ExecContext(ctx, createDeploymentGroup,
+		arg.ID,
+		arg.Name,
+		arg.RouterNodeID,
+		arg.RouterPort,
+		arg.CapacityPerMember,
+		arg.DesiredState,
+	)
+	return err
+}
+
 const createEnrollmentToken = `-- name: CreateEnrollmentToken :exec
 INSERT INTO enrollment_tokens (id, token_hash, description, expires_at)
 VALUES (?, ?, ?, ?)
@@ -686,6 +729,15 @@ func (q *Queries) DeleteDeployment(ctx context.Context, id string) error {
 	return err
 }
 
+const deleteDeploymentGroup = `-- name: DeleteDeploymentGroup :exec
+DELETE FROM deployment_groups WHERE id = ?
+`
+
+func (q *Queries) DeleteDeploymentGroup(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, deleteDeploymentGroup, id)
+	return err
+}
+
 const deleteDeploymentRuns = `-- name: DeleteDeploymentRuns :exec
 DELETE FROM runs WHERE deployment_id = ?
 `
@@ -847,6 +899,24 @@ DELETE FROM telemetry_5s WHERE ts < ?
 func (q *Queries) DeleteTelemetry5sOlder(ctx context.Context, ts int64) error {
 	_, err := q.db.ExecContext(ctx, deleteTelemetry5sOlder, ts)
 	return err
+}
+
+const deploymentGroupForDeployment = `-- name: DeploymentGroupForDeployment :one
+SELECT g.id, g.name FROM deployment_group_members m
+JOIN deployment_groups g ON g.id = m.group_id
+WHERE m.deployment_id = ?
+`
+
+type DeploymentGroupForDeploymentRow struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func (q *Queries) DeploymentGroupForDeployment(ctx context.Context, deploymentID string) (DeploymentGroupForDeploymentRow, error) {
+	row := q.db.QueryRowContext(ctx, deploymentGroupForDeployment, deploymentID)
+	var i DeploymentGroupForDeploymentRow
+	err := row.Scan(&i.ID, &i.Name)
+	return i, err
 }
 
 const getAPITokenByHash = `-- name: GetAPITokenByHash :one
@@ -1069,6 +1139,29 @@ func (q *Queries) GetDeploymentByRecipeParametersPlacement(ctx context.Context, 
 		&i.Diagnostics,
 		&i.RunID,
 		&i.Dispatch,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getDeploymentGroup = `-- name: GetDeploymentGroup :one
+SELECT id, name, router_node_id, router_port, capacity_per_member, desired_state, router_state, router_diagnostic, router_spec_digest, created_at, updated_at FROM deployment_groups WHERE id = ?
+`
+
+func (q *Queries) GetDeploymentGroup(ctx context.Context, id string) (DeploymentGroup, error) {
+	row := q.db.QueryRowContext(ctx, getDeploymentGroup, id)
+	var i DeploymentGroup
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.RouterNodeID,
+		&i.RouterPort,
+		&i.CapacityPerMember,
+		&i.DesiredState,
+		&i.RouterState,
+		&i.RouterDiagnostic,
+		&i.RouterSpecDigest,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -2171,6 +2264,73 @@ func (q *Queries) ListBenchmarkTrialResultsByRun(ctx context.Context, runID stri
 			&i.TrajectoryPath,
 			&i.MetricsJson,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDeploymentGroupMembers = `-- name: ListDeploymentGroupMembers :many
+SELECT group_id, deployment_id, position FROM deployment_group_members
+ORDER BY group_id, position
+`
+
+func (q *Queries) ListDeploymentGroupMembers(ctx context.Context) ([]DeploymentGroupMember, error) {
+	rows, err := q.db.QueryContext(ctx, listDeploymentGroupMembers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeploymentGroupMember
+	for rows.Next() {
+		var i DeploymentGroupMember
+		if err := rows.Scan(&i.GroupID, &i.DeploymentID, &i.Position); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDeploymentGroups = `-- name: ListDeploymentGroups :many
+SELECT id, name, router_node_id, router_port, capacity_per_member, desired_state, router_state, router_diagnostic, router_spec_digest, created_at, updated_at FROM deployment_groups ORDER BY created_at DESC, id
+`
+
+func (q *Queries) ListDeploymentGroups(ctx context.Context) ([]DeploymentGroup, error) {
+	rows, err := q.db.QueryContext(ctx, listDeploymentGroups)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeploymentGroup
+	for rows.Next() {
+		var i DeploymentGroup
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.RouterNodeID,
+			&i.RouterPort,
+			&i.CapacityPerMember,
+			&i.DesiredState,
+			&i.RouterState,
+			&i.RouterDiagnostic,
+			&i.RouterSpecDigest,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -3334,6 +3494,36 @@ func (q *Queries) SetDeploymentDispatch(ctx context.Context, arg SetDeploymentDi
 	return err
 }
 
+const setDeploymentGroupDesiredState = `-- name: SetDeploymentGroupDesiredState :exec
+UPDATE deployment_groups SET desired_state = ?,
+ updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+WHERE id = ?
+`
+
+type SetDeploymentGroupDesiredStateParams struct {
+	DesiredState string `json:"desired_state"`
+	ID           string `json:"id"`
+}
+
+func (q *Queries) SetDeploymentGroupDesiredState(ctx context.Context, arg SetDeploymentGroupDesiredStateParams) error {
+	_, err := q.db.ExecContext(ctx, setDeploymentGroupDesiredState, arg.DesiredState, arg.ID)
+	return err
+}
+
+const setDeploymentGroupRouterSpec = `-- name: SetDeploymentGroupRouterSpec :exec
+UPDATE deployment_groups SET router_spec_digest = ? WHERE id = ?
+`
+
+type SetDeploymentGroupRouterSpecParams struct {
+	RouterSpecDigest sql.NullString `json:"router_spec_digest"`
+	ID               string         `json:"id"`
+}
+
+func (q *Queries) SetDeploymentGroupRouterSpec(ctx context.Context, arg SetDeploymentGroupRouterSpecParams) error {
+	_, err := q.db.ExecContext(ctx, setDeploymentGroupRouterSpec, arg.RouterSpecDigest, arg.ID)
+	return err
+}
+
 const setDeploymentStopping = `-- name: SetDeploymentStopping :exec
 UPDATE deployments SET desired_state = 'stopped',
                        observed_state = 'stopping',
@@ -3528,6 +3718,23 @@ type UpdateDeploymentFabricParams struct {
 
 func (q *Queries) UpdateDeploymentFabric(ctx context.Context, arg UpdateDeploymentFabricParams) error {
 	_, err := q.db.ExecContext(ctx, updateDeploymentFabric, arg.Fabric, arg.ID)
+	return err
+}
+
+const updateDeploymentGroupRouter = `-- name: UpdateDeploymentGroupRouter :exec
+UPDATE deployment_groups SET router_state = ?, router_diagnostic = ?,
+ updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+WHERE id = ?
+`
+
+type UpdateDeploymentGroupRouterParams struct {
+	RouterState      string         `json:"router_state"`
+	RouterDiagnostic sql.NullString `json:"router_diagnostic"`
+	ID               string         `json:"id"`
+}
+
+func (q *Queries) UpdateDeploymentGroupRouter(ctx context.Context, arg UpdateDeploymentGroupRouterParams) error {
+	_, err := q.db.ExecContext(ctx, updateDeploymentGroupRouter, arg.RouterState, arg.RouterDiagnostic, arg.ID)
 	return err
 }
 

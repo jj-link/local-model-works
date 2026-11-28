@@ -286,7 +286,14 @@ func (s *Service) prepareChange(ctx context.Context, draftID, operationID, runID
 		if err != nil {
 			return fail(err)
 		}
+		base, err := recipe.Parse(previous.Manifest)
+		if err != nil {
+			return fail(err)
+		}
 		repoSource := recipe.RepositorySource{RepositoryID: change.RepositoryID, URL: source.Remote, Path: source.Path, CommitSHA: value(row.ResolvedCommit), TreeSHA: value(row.ResolvedTree)}
+		if base.Metadata.Source != nil {
+			repoSource.Procedure = base.Metadata.Source.Procedure
+		}
 		checkout := filepath.Join(s.root, draftID, "inspection", op.ID, "checkout")
 		if compiler, ok := s.registry.Lookup(repoSource, checkout); ok {
 			packed, compileErr := compiler.Compile(ctx, repoSource, checkout, &previous)

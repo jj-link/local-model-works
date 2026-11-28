@@ -423,6 +423,123 @@ paths:
           $ref: '#/components/responses/Unauthorized'
 
 
+  /deployment-groups:
+    get:
+      tags: [deployments]
+      operationId: listDeploymentGroups
+      summary: Replica groups, each served by one managed router
+      responses:
+        '200':
+          description: Deployment groups (newest first)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DeploymentGroup'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [deployments]
+      operationId: createDeploymentGroup
+      summary: Group deployments of one recipe behind a managed router
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeploymentGroupCreateRequest'
+      responses:
+        '201':
+          description: Deployment group created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeploymentGroup'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+
+  /deployment-groups/{id}:
+    get:
+      tags: [deployments]
+      operationId: getDeploymentGroup
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: Deployment group
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeploymentGroup'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [deployments]
+      operationId: deleteDeploymentGroup
+      summary: Remove the router and its port lease; member deployments are untouched
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '204':
+          description: Deployment group deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /deployment-groups/{id}/start:
+    post:
+      tags: [deployments]
+      operationId: startDeploymentGroup
+      summary: Start stopped members, then the router
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: Deployment group starting
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeploymentGroup'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+
+  /deployment-groups/{id}/stop:
+    post:
+      tags: [deployments]
+      operationId: stopDeploymentGroup
+      summary: Stop the router, then every running member
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: Deployment group stopping
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeploymentGroup'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
 components:
   schemas:
     LaunchProfile:
@@ -931,6 +1048,110 @@ components:
           type: string
           format: uuid
           nullable: true
+        group_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Deployment group this deployment is a member of.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    DeploymentGroupCreateRequest:
+      type: object
+      required: [name, deployment_ids, router_node_id, router_port]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+        deployment_ids:
+          type: array
+          minItems: 2
+          description: Member deployments of one recipe, in routing order.
+          items:
+            type: string
+            format: uuid
+        router_node_id:
+          type: string
+          format: uuid
+        router_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        capacity_per_member:
+          type: integer
+          minimum: 1
+          default: 4
+          description: Concurrent streams per member before a request overflows to another member.
+
+    DeploymentGroup:
+      type: object
+      required: [id, name, member_ids, members, router, desired_state, observed_state, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        member_ids:
+          type: array
+          description: Member deployment IDs in position order.
+          items:
+            type: string
+            format: uuid
+        members:
+          type: array
+          description: Member deployment views, same order as member_ids.
+          items:
+            $ref: '#/components/schemas/Deployment'
+        recipe_digest:
+          type: string
+        recipe_name:
+          type: string
+        recipe_version:
+          type: string
+        engine:
+          type: string
+        endpoint:
+          type: object
+          description: The router endpoint clients use instead of any member endpoint.
+          properties:
+            host:
+              type: string
+            port:
+              type: integer
+            path:
+              type: string
+            model:
+              type: string
+        router:
+          type: object
+          required: [node_id, port, capacity_per_member, state]
+          properties:
+            node_id:
+              type: string
+              format: uuid
+            node_name:
+              type: string
+            port:
+              type: integer
+            capacity_per_member:
+              type: integer
+            state:
+              type: string
+              enum: [running, starting, stopped, failed, unknown]
+            diagnostic:
+              type: string
+        desired_state:
+          type: string
+          enum: [running, stopped]
+        observed_state:
+          type: string
+          enum: [healthy, degraded, starting, stopping, stopped, failed]
         created_at:
           type: string
           format: date-time

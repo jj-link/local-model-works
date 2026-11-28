@@ -35,3 +35,17 @@ func (m *Module) ListDeploymentTelemetry(w http.ResponseWriter, r *http.Request)
 func (m *Module) GetDeploymentTelemetry(w http.ResponseWriter, r *http.Request, _ ID, _ GetDeploymentTelemetryParams) {
 	m.deploymentTelemetry(w, r)
 }
+func (m *Module) ListDeploymentGroups(w http.ResponseWriter, r *http.Request)  { m.listGroups(w, r) }
+func (m *Module) CreateDeploymentGroup(w http.ResponseWriter, r *http.Request) { m.createGroup(w, r) }
+func (m *Module) GetDeploymentGroup(w http.ResponseWriter, r *http.Request, _ ID) {
+	m.getGroup(w, r)
+}
+func (m *Module) StartDeploymentGroup(w http.ResponseWriter, r *http.Request, _ ID) {
+	m.startGroup(w, r)
+}
+func (m *Module) StopDeploymentGroup(w http.ResponseWriter, r *http.Request, _ ID) {
+	m.stopGroup(w, r)
+}
+func (m *Module) DeleteDeploymentGroup(w http.ResponseWriter, r *http.Request, _ ID) {
+	m.deleteGroup(w, r)
+}
