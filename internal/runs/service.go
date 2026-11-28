@@ -389,7 +389,7 @@ func (s *Service) ActiveOwners(ctx context.Context, resource string) []db.Active
 
 // ResourcesOf renders the lease set of one owner as API resources.
 // Resource identities: node:<node_id>, gpu:<node_id>:<accel_uuid>,
-// fabric:<fabric_id>, port:<node_id>:<host_port>.
+// fabric:<fabric_id>:<node_id>, port:<node_id>:<host_port>.
 func (s *Service) ResourcesOf(ctx context.Context, ownerKind, ownerID string) Resources {
 	res := Resources{}
 	rows, err := s.q.LeasesForOwner(ctx, db.LeasesForOwnerParams{OwnerKind: ownerKind, OwnerID: ownerID})
@@ -416,7 +416,9 @@ func (s *Service) ResourcesOf(ctx context.Context, ownerKind, ownerID string) Re
 			// round-trip into ActiveOwners without re-prefixing.
 			add(&res.Accelerators, r.Resource)
 		case "fabric":
-			add(&res.Fabrics, parts[1])
+			// fabric:<fabric_id>:<node_id>; fabric IDs contain no colon.
+			fabricID, _, _ := strings.Cut(parts[1], ":")
+			add(&res.Fabrics, fabricID)
 		}
 	}
 	sort.Strings(res.Nodes)

@@ -378,6 +378,9 @@ func (p *Plan) PlanDigest() string {
 }
 
 // LeaseResources renders the exact resource identities a deployment holds.
+// A fabric is leased per placed member node (fabric:<fabric_id>:<node_id>):
+// deployments on disjoint nodes of one switched fabric use separate ports and
+// may run together, while any shared member node still conflicts.
 func (p *Plan) LeaseResources() []string {
 	var out []string
 	seen := map[string]bool{}
@@ -400,7 +403,9 @@ func (p *Plan) LeaseResources() []string {
 		}
 	}
 	if p.Fabric != nil && *p.Fabric != "" {
-		add("fabric:" + *p.Fabric)
+		for _, pl := range p.Placements {
+			add("fabric:" + *p.Fabric + ":" + pl.NodeID)
+		}
 	}
 	for _, port := range p.Ports {
 		add(fmt.Sprintf("port:%s:%d", port.NodeID, port.HostPort))

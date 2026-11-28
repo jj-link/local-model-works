@@ -674,6 +674,57 @@ func TestWorkersFirstPersistsHeadWaitAndStartsWorkerFirst(t *testing.T) {
 	}
 }
 
+// TestDisjointPairsShareSwitchedFabric: two two-node deployments on disjoint
+// members of one fabric run together; a deployment reusing a member still
+// conflicts. Leasing the whole fabric blocked the second pair on a switch.
+func TestDisjointPairsShareSwitchedFabric(t *testing.T) {
+	manifest := `{
+	  "apiVersion":"lmw.dev/v1","kind":"Recipe","metadata":{"name":"pair","version":"1"},
+	  "compatibility":{"nodeCount":2,"accelerator":{"vendor":"nvidia","count":1},"fabric":{"transport":"tcp"}},
+	  "workloads":[{
+	    "image":{"reference":"example:v1","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+	    "command":["serve"],"args":[],"ranks":[0,1],"resources":{"pids":64}
+	  }]
+	}`
+	h := newHarness(t)
+	nodes := []string{"spark1", "spark2", "spark3", "spark4"}
+	var bindings []fabriccfg.MemberBinding
+	for i, node := range nodes {
+		h.seedNode(t, node, gpuAccs(node), "")
+		bindings = append(bindings, fabriccfg.MemberBinding{NodeID: node, InterfaceName: "enp1s0f0np0", Address: fmt.Sprintf("10.10.0.%d", 11+i)})
+	}
+	encoded, err := json.Marshal(bindings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := h.q.CreateFabric(ctx, db.CreateFabricParams{
+		ID: "switch", Name: "switch", Transport: fabriccfg.TransportTCP,
+		Members: `["spark1","spark2","spark3","spark4"]`, Bindings: string(encoded), Version: "1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.dbh.ExecContext(ctx, "UPDATE fabrics SET state='ok' WHERE id='switch'"); err != nil {
+		t.Fatal(err)
+	}
+	h.seedRecipe(t, "recipe-pair", manifest)
+
+	h.createDeployment(t, "recipe-pair", PlacementOverride{NodeID: "spark2", Rank: 0}, PlacementOverride{NodeID: "spark3", Rank: 1})
+	h.createDeployment(t, "recipe-pair", PlacementOverride{NodeID: "spark1", Rank: 0}, PlacementOverride{NodeID: "spark4", Rank: 1})
+	var held int
+	if err := h.dbh.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM leases WHERE resource LIKE 'fabric:switch:%' AND state='active'").Scan(&held); err != nil || held != 4 {
+		t.Fatalf("active per-node fabric leases = %d (err %v), want 4", held, err)
+	}
+
+	fabricID := "switch"
+	if err := h.svc.runs.AcquireLeases(ctx, h.q, "deployment", "overlap", (&Plan{
+		Fabric: &fabricID, Placements: []Placement{{NodeID: "spark3"}, {NodeID: "spark5"}},
+	}).LeaseResources()); err == nil {
+		t.Fatal("a deployment reusing spark3 on the fabric acquired its leases")
+	}
+}
+
 // TestRenderedSpecSetsMemlockUlimitForRDMA reproduces the spark2 RoCE failure
 // where ibv_reg_mr_iova2 returned ENOMEM: the workload drops all capabilities
 // (no CAP_IPC_LOCK) and the default RLIMIT_MEMLOCK is too small for NCCL to

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: deployments on disjoint nodes of one fabric run together. A deployment leased the whole fabric (`fabric:<id>`), so a second two-Spark pair on the same switch was refused with `resource conflict: lease fabric:… held by …` although it shared no node, NIC or GPU with the first. The fabric is now leased per placed member node (`fabric:<id>:<node>`); a deployment that reuses any member node still conflicts. A deployment that was running before the upgrade keeps its old whole-fabric lease until it stops; GPU leases already keep such deployments off each other's nodes.
+
 - Fix: a package update recovers every frozen input from a value that holds several, such as `PEERS` listing each rank's fabric address. The rebuild of an installed source-owned recipe recovered a template input only when its value held exactly one, so the update plan for a running `glm53-exlr8-gr8-spark-tp4` failed with `recipe.update_binding_missing: ${cluster.node.3.fabric.node_addr}`. Inputs separated by literal text are now split at that text; adjacent or repeated inputs stay unrecovered.
 
 - Feature: `glm53-exlr8-gr8-spark-tp4` 2.4.0 adds the optional `default_max_tokens` setting (1–1,048,576), bound to gr8's `DEFAULT_MAX_TOKENS`: the `max_tokens` a chat request gets when it names none, capped by the room the context leaves. It is not in upstream's `.env.example`, so a set value is appended to `.env`; unset keeps gr8's default. The installed 2.3.0 is offered as a same-revision update to 2.4.0; the 2.2.0 baseline compile omits the setting so it still reproduces the saved package.
