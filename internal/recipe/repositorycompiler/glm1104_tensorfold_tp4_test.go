@@ -81,8 +81,8 @@ func TestGLM1104TensorFoldTP4PinnedCompiler(t *testing.T) {
 	for name, want := range map[string]string{
 		"WORKER": "${setting.worker_ssh}", "WORKER2": "${setting.worker2_ssh}", "WORKER3": "${setting.worker3_ssh}",
 		"MASTER_ADDR": "${cluster.node.0.fabric.node_addr}", "SOCKET_IFNAME": "${cluster.node.0.fabric.interface}",
-		"NFS_SERVER1": "${cluster.node.0.fabric.node_addr}", "NFS_SERVER2": "${cluster.node.0.fabric.node_addr}",
-		"NFS_SERVER3": "${cluster.node.0.fabric.node_addr}", "WORKER_WEIGHTS": "${setting.worker_weights}",
+		"NFS_SERVER1": "${setting.nfs_server}", "NFS_SERVER2": "${setting.nfs_server}",
+		"NFS_SERVER3": "${setting.nfs_server}", "WORKER_WEIGHTS": "${setting.worker_weights}",
 		"PORT": "8888", "HOST": "0.0.0.0",
 	} {
 		if workload.Env[name] != want {

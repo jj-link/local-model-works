@@ -358,7 +358,13 @@ func (s *Service) AcquireLeases(ctx context.Context, qtx *db.Queries, ownerKind,
 			if held.OwnerKind == ownerKind && held.OwnerID == ownerID {
 				continue
 			}
-			if ResourcesConflict(requested, held.Resource) {
+			conflict, err := LeasesConflict(ctx, qtx, db.ActiveLeasesWithOwnersRow{
+				Resource: requested, OwnerKind: ownerKind, OwnerID: ownerID,
+			}, held)
+			if err != nil {
+				return fmt.Errorf("check resource leases: %w", err)
+			}
+			if conflict {
 				return fmt.Errorf("lease %s conflicts with %s held by %s", requested, held.Resource, held.OwnerID)
 			}
 		}

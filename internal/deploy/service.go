@@ -789,6 +789,24 @@ func (s *Service) plan(ctx context.Context, req PlanRequest, ignoredDeployments 
 			if resource != nodeLease && (w.Upstream == nil || !runs.ResourcesConflict(nodeLease, resource)) {
 				continue
 			}
+			if owner.OwnerKind == "deployment-group" {
+				related := false
+				for deploymentID := range ignoredDeployments {
+					conflict, err := runs.LeasesConflict(ctx, s.q, db.ActiveLeasesWithOwnersRow{
+						Resource: nodeLease, OwnerKind: "deployment", OwnerID: deploymentID,
+					}, owner)
+					if err != nil {
+						return nil, err
+					}
+					if !conflict {
+						related = true
+						break
+					}
+				}
+				if related {
+					continue
+				}
+			}
 			conflict := Conflict{Resource: resource, OccupiedBy: owner.OwnerID}
 			if owner.OwnerKind == "deployment" {
 				conflict.DeploymentID = owner.OwnerID
@@ -3042,7 +3060,7 @@ func (s *Service) Start(ctx context.Context, depID string) (*Deployment, error) 
 		AcquisitionPolicy: ps.AcquisitionPolicy,
 		WorkloadIndex:     ps.Workload,
 		frozenPorts:       frozenPorts(ps.Entries),
-	}, nil, len(ps.Upstream) > 0)
+	}, map[string]bool{depID: true}, len(ps.Upstream) > 0)
 	if err != nil {
 		return nil, err
 	}

@@ -265,8 +265,10 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (*Group, error)
 			return nil, err
 		}
 	}
-	if err := s.runs.AcquireLeases(ctx, qtx, OwnerKind, groupID, []string{portResource(req.RouterNodeID, req.RouterPort)}); err != nil {
-		return nil, fmt.Errorf("%w: router port: %v", ErrConflict, err)
+	if desired == "running" {
+		if err := s.runs.AcquireLeases(ctx, qtx, OwnerKind, groupID, []string{portResource(req.RouterNodeID, req.RouterPort)}); err != nil {
+			return nil, fmt.Errorf("%w: router port: %v", ErrConflict, err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -380,7 +382,7 @@ func (s *Service) view(ctx context.Context, row db.DeploymentGroup, memberIDs []
 
 // observedState combines the router and member states into one group state.
 func observedState(desired, router string, members []string) string {
-	healthy, stopped, starting, stopping := 0, 0, 0, 0
+	healthy, stopped, starting := 0, 0, 0
 	for _, state := range members {
 		switch state {
 		case "healthy":
@@ -389,13 +391,11 @@ func observedState(desired, router string, members []string) string {
 			stopped++
 		case "preparing", "starting", "unknown":
 			starting++
-		case "stopping":
-			stopping++
 		}
 	}
 	allStopped := stopped == len(members)
 	if desired == "stopped" {
-		if router == "stopped" && stopping == 0 {
+		if router == "stopped" && allStopped {
 			return "stopped"
 		}
 		return "stopping"
@@ -479,14 +479,41 @@ func (s *Service) memberBackend(ctx context.Context, member *deploy.Deployment) 
 func (s *Service) Start(ctx context.Context, groupID string) (*Group, error) {
 	unlock := s.lock(groupID)
 	defer unlock()
-	if _, err := s.q.GetDeploymentGroup(ctx, groupID); err != nil {
+	row, err := s.q.GetDeploymentGroup(ctx, groupID)
+	if err != nil {
 		return nil, ErrUnknown
 	}
 	members, err := s.memberIDs(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.q.SetDeploymentGroupDesiredState(ctx, db.SetDeploymentGroupDesiredStateParams{DesiredState: "running", ID: groupID}); err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	qtx := s.q.WithTx(tx)
+	resource := portResource(row.RouterNodeID, int(row.RouterPort))
+	owners, err := qtx.ActiveLeaseOwners(ctx, resource)
+	if err != nil {
+		return nil, err
+	}
+	owned := false
+	for _, owner := range owners {
+		if owner.OwnerKind == OwnerKind && owner.OwnerID == groupID {
+			owned = true
+			break
+		}
+	}
+	if !owned {
+		if err := s.runs.AcquireLeases(ctx, qtx, OwnerKind, groupID, []string{resource}); err != nil {
+			return nil, fmt.Errorf("%w: router port: %v", ErrConflict, err)
+		}
+	}
+	if err := qtx.SetDeploymentGroupDesiredState(ctx, db.SetDeploymentGroupDesiredStateParams{DesiredState: "running", ID: groupID}); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	var errs []error

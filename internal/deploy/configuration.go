@@ -92,7 +92,7 @@ func (s *Service) applyConfiguration(ctx context.Context, runID, deploymentID st
 		Placements: planOverrides(reviewedPlan.Placements), Variants: reviewedPlan.Variants,
 		WorkloadIndex: &reviewedPlan.WorkloadIndex, AcquisitionPolicy: valueOrPolicy(reviewedPlan.AcquisitionPolicy),
 		frozenPorts: frozenPorts(reviewedPlan.Placements),
-	}, nil, false)
+	}, map[string]bool{deploymentID: true}, false)
 	if err == nil && (!fresh.Ready || preservedPlacementMismatch(reviewedPlan.Placements, fresh.Placements) != "" ||
 		fresh.WorkloadIndex != reviewedPlan.WorkloadIndex || valueOr(fresh.Fabric, "") != reviewed.Fabric) {
 		err = fmt.Errorf("%w: the reviewed placement, workload or fabric no longer holds", ErrNotReady)

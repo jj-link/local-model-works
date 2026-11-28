@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/jj-link/local-model-works/internal/db"
 	"github.com/jj-link/local-model-works/internal/deploy"
 	"github.com/jj-link/local-model-works/internal/events"
@@ -61,6 +62,32 @@ func TestEncodedRecipeDigestUsesMountedDecodedParameter(t *testing.T) {
 	}
 	if result.Digest != digest {
 		t.Fatalf("resolved recipe = %q, want %q", result.Digest, digest)
+	}
+}
+
+func TestRecipeImportJobAcceptsProcedureSelection(t *testing.T) {
+	var document any
+	if err := json.Unmarshal(importInputSchema, &document); err != nil {
+		t.Fatal(err)
+	}
+	compiler := jsonschema.NewCompiler()
+	if err := compiler.AddResource("import.json", document); err != nil {
+		t.Fatal(err)
+	}
+	schema, err := compiler.Compile("import.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, procedure := range []string{"tp4", "tp2", "../tp4", ""} {
+		input := map[string]any{"source": map[string]any{
+			"type": "git", "remote": "https://github.com/MiaAI-Lab/GLM-5.3-Flash-DGX-Sparks-1104",
+			"procedure": procedure,
+		}}
+		err := schema.Validate(input)
+		valid := procedure == "tp4" || procedure == "tp2"
+		if (err == nil) != valid {
+			t.Errorf("procedure %q: validation error %v, want valid=%v", procedure, err, valid)
+		}
 	}
 }
 

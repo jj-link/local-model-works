@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -330,6 +331,9 @@ func TestObservedState(t *testing.T) {
 		{"running", "stopped", []string{"stopped", "stopped"}, "stopped"},
 		{"stopped", "stopped", []string{"stopped", "stopped"}, "stopped"},
 		{"stopped", "stopped", []string{"stopping", "stopped"}, "stopping"},
+		{"stopped", "stopped", []string{"healthy", "stopped"}, "stopping"},
+		{"stopped", "stopped", []string{"starting", "stopped"}, "stopping"},
+		{"stopped", "stopped", []string{"failed", "stopped"}, "stopping"},
 		{"stopped", "running", []string{"stopped", "stopped"}, "stopping"},
 	}
 	for _, tc := range cases {
@@ -481,6 +485,40 @@ func TestReconcileCreatesAdoptsAndRecreatesExitedRouter(t *testing.T) {
 		t.Fatalf("router after recreate = %s %q", row.RouterState, row.RouterDiagnostic.String)
 	}
 
+	// HTTP health failures must not leave the public endpoint marked healthy.
+	for _, status := range []int{503, 500} {
+		h.health = status
+		restarted.Reconcile(ctx)
+		view, err := restarted.Get(ctx, g.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view.ObservedState != "failed" || view.Router.State != "failed" {
+			t.Fatalf("HTTP %d: router %s observed %s", status, view.Router.State, view.ObservedState)
+		}
+	}
+	// No healthy member yet because a member is still loading: starting, not failed.
+	if _, err := h.dbh.ExecContext(ctx, "UPDATE deployments SET observed_state='starting' WHERE id=?", g.MemberIDs[0]); err != nil {
+		t.Fatal(err)
+	}
+	h.health = 503
+	restarted.Reconcile(ctx)
+	if view, err := restarted.Get(ctx, g.ID); err != nil || view.ObservedState != "starting" || view.Router.State != "starting" {
+		t.Fatalf("503 while a member starts: %+v (%v)", view, err)
+	}
+	if _, err := h.dbh.ExecContext(ctx, "UPDATE deployments SET observed_state='healthy' WHERE id=?", g.MemberIDs[0]); err != nil {
+		t.Fatal(err)
+	}
+	h.health = 200
+	restarted.Reconcile(ctx)
+	view, err := restarted.Get(ctx, g.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.ObservedState != "healthy" {
+		t.Fatalf("recovered router observed %s, want healthy", view.ObservedState)
+	}
+
 	// Unanswered probes of a running router eventually mark it failed.
 	h.health = 0
 	for range failedProbes {
@@ -524,5 +562,157 @@ func TestDeleteRemovesRouterReleasesLeaseKeepsMembers(t *testing.T) {
 	member, err := h.deploys.Get(ctx, "dep-1")
 	if err != nil || member.GroupID != nil || member.DesiredState != "running" {
 		t.Fatalf("member after group delete = %+v (%v)", member, err)
+	}
+}
+
+func TestRouterSharesOnlyItsMembersUpstreamNode(t *testing.T) {
+	for _, tc := range []struct {
+		name, resource, owner string
+		conflict              bool
+	}{
+		{"member worker node", "upstream-node:node-a", "dep-1", false},
+		{"unrelated worker node", "upstream-node:node-a", "dep-other", true},
+		{"member occupied port", "port:node-a:8890", "dep-1", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.seedPair(t)
+			ctx := context.Background()
+			if _, err := h.dbh.ExecContext(ctx,
+				"INSERT INTO leases(resource, owner_kind, owner_id) VALUES(?, 'deployment', ?)",
+				tc.resource, tc.owner); err != nil {
+				t.Fatal(err)
+			}
+			g, err := h.svc.Create(ctx, CreateRequest{
+				Name: "glm", DeploymentIDs: []string{"dep-1", "dep-2"}, RouterNodeID: "node-a", RouterPort: 8890,
+			})
+			if tc.conflict {
+				if !errors.Is(err, ErrConflict) {
+					t.Fatalf("create error = %v, want conflict", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := h.runs.ReleaseLeasesFor(ctx, "deployment", "dep-1"); err != nil {
+				t.Fatal(err)
+			}
+			for _, port := range []string{"8891", "8890"} {
+				tx, err := h.dbh.BeginTx(ctx, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = h.runs.AcquireLeases(ctx, h.q.WithTx(tx), "deployment", "dep-1",
+					[]string{"upstream-node:node-a", "port:node-a:" + port})
+				tx.Rollback()
+				if port == "8891" && err != nil {
+					t.Fatalf("member restart beside router %s: %v", g.ID, err)
+				}
+				if port == "8890" && err == nil {
+					t.Fatal("member restart reused the router's occupied port")
+				}
+			}
+		})
+	}
+}
+
+func TestStoppedRouterReleasesPortAndStartReacquiresIt(t *testing.T) {
+	h := newHarness(t)
+	h.seedPair(t)
+	ctx := context.Background()
+	g := h.create(t)
+	h.svc.Reconcile(ctx)
+	if err := h.q.SetDeploymentGroupDesiredState(ctx, db.SetDeploymentGroupDesiredStateParams{ID: g.ID, DesiredState: "stopped"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.teardownRouter(ctx, routerRow(t, h, g.ID)); err != nil {
+		t.Fatal(err)
+	}
+	owners, err := h.q.ActiveLeaseOwners(ctx, "port:node-a:8890")
+	if err != nil || len(owners) != 0 {
+		t.Fatalf("stopped router retains port: %v (%v)", owners, err)
+	}
+	if _, err := h.dbh.ExecContext(ctx, "INSERT INTO leases(resource, owner_kind, owner_id) VALUES('port:node-a:8890', 'deployment', 'other')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Start(ctx, g.ID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("start over another deployment: %v, want conflict", err)
+	}
+	if err := h.runs.ReleaseLeasesFor(ctx, "deployment", "other"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Start(ctx, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	owners, err = h.q.ActiveLeaseOwners(ctx, "port:node-a:8890")
+	if err != nil || len(owners) != 1 || owners[0].OwnerID != g.ID {
+		t.Fatalf("restarted router port owners: %v (%v)", owners, err)
+	}
+	if _, err := h.svc.Start(ctx, g.ID); err != nil {
+		t.Fatalf("repeated start: %v", err)
+	}
+}
+
+func TestRouterMetricsIncludesBothBackends(t *testing.T) {
+	cmd := exec.Command("python3", "-c", `
+import sys, threading, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+scope = {"__name__": "router_test"}
+exec(sys.argv[1], scope)
+import json
+class BackendHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/health":
+            data = ('{"status": "ok", "model": "m", "max_batch_size": 8, "live": {"decode_tokens_per_second": %d.5, "waiting": 1}}' % self.server.tokens).encode()
+        else:
+            data = ('# TYPE tokens_total counter\ntokens_total %d\nkv_ratio{pool="0"} 0.5\n' % self.server.tokens).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def log_message(self, *args):
+        pass
+servers = []
+for tokens in (11, 29):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), BackendHandler)
+    server.tokens = tokens
+    servers.append(server)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+urls = ["http://127.0.0.1:%d" % s.server_port for s in servers]
+router = scope["Router"]([scope["Backend"](u) for u in urls], 8)
+front = ThreadingHTTPServer(("127.0.0.1", 0), scope["make_handler"](router, 1))
+threading.Thread(target=front.serve_forever, daemon=True).start()
+try:
+    with urllib.request.urlopen("http://127.0.0.1:%d/metrics" % front.server_port, timeout=5) as response:
+        text = response.read().decode()
+    for url, tokens in zip(urls, (11, 29)):
+        assert 'tokens_total{lmw_backend="%s"} %d' % (url, tokens) in text, text
+        assert 'kv_ratio{pool="0",lmw_backend="%s"} 0.5' % url in text, text
+    assert text.count("# TYPE tokens_total counter") == 1, text
+    for backend in router.backends:
+        conn = backend.connection(5)
+        conn.request("GET", "/health")
+        backend.health = json.loads(conn.getresponse().read())
+        conn.close()
+    with urllib.request.urlopen("http://127.0.0.1:%d/health" % front.server_port, timeout=5) as response:
+        health = json.loads(response.read())
+    assert health["live"] == {"decode_tokens_per_second": 41.0, "waiting": 2}, health
+    assert health["max_batch_size"] == 16 and health["model"] == "m" and health["status"] == "ok", health
+    servers[1].shutdown()
+    servers[1].server_close()
+    with urllib.request.urlopen("http://127.0.0.1:%d/metrics" % front.server_port, timeout=5) as response:
+        text = response.read().decode()
+    assert 'lmw_backend_up{lmw_backend="%s"} 0' % urls[1] in text, text
+    assert 'tokens_total{lmw_backend="%s"} 11' % urls[0] in text, text
+finally:
+    front.shutdown()
+    front.server_close()
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+`, routerScript)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("router metrics regression: %v\n%s", err, output)
 	}
 }

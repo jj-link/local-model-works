@@ -226,6 +226,9 @@ func (s *Service) teardownRouter(ctx context.Context, row db.DeploymentGroup) er
 	if err := s.q.SetDeploymentGroupRouterSpec(ctx, db.SetDeploymentGroupRouterSpecParams{ID: row.ID}); err != nil {
 		return err
 	}
+	if err := s.runs.ReleaseLeasesFor(ctx, OwnerKind, row.ID); err != nil {
+		return err
+	}
 	s.clearProbeFailures(row.ID)
 	s.setRouter(ctx, row, "stopped", "")
 	return nil
@@ -257,10 +260,34 @@ func (s *Service) probeRouter(ctx context.Context, row db.DeploymentGroup) {
 	case 200:
 		s.setRouter(ctx, row, "running", "")
 	case 503:
-		s.setRouter(ctx, row, "running", "router reports no healthy member")
+		if s.memberStarting(ctx, row.ID) {
+			s.setRouter(ctx, row, "starting", "router is waiting for a member to become healthy")
+		} else {
+			s.setRouter(ctx, row, "failed", "router reports no healthy member")
+		}
 	default:
-		s.setRouter(ctx, row, "running", fmt.Sprintf("router health returned HTTP %d", status))
+		s.setRouter(ctx, row, "failed", fmt.Sprintf("router health returned HTTP %d", status))
 	}
+}
+
+// memberStarting reports whether any member of the group is still on its way
+// up, so a router with no healthy member yet is waiting rather than failed.
+func (s *Service) memberStarting(ctx context.Context, groupID string) bool {
+	members, err := s.memberIDs(ctx)
+	if err != nil {
+		return false
+	}
+	for _, depID := range members[groupID] {
+		member, err := s.deploys.Get(ctx, depID)
+		if err != nil {
+			continue
+		}
+		switch member.ObservedState {
+		case "preparing", "starting", "unknown":
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) clearProbeFailures(groupID string) {

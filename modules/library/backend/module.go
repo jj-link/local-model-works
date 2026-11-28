@@ -65,7 +65,8 @@ var importInputSchema = json.RawMessage(`{
         "revision":  { "type": "string" },
         "path":      { "type": "string" },
         "remote":    { "type": "string" },
-        "tree":      { "type": "string" }
+        "tree":      { "type": "string" },
+        "procedure": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" }
       }
     }
   }

@@ -15,7 +15,8 @@ const INVALIDATE_DEBOUNCE_MS = 1000;
 
 const EVENT_TO_QUERY: Record<string, string[]> = {
   node: ["nodes"],
-  deployment: ["deployments"],
+  deployment: ["deployments", "deployment-groups"],
+  deployment_group: ["deployment-groups", "deployments"],
   run: ["runs", "benchmarks"],
   transfer: ["transfers"],
   recipe: ["recipes"],

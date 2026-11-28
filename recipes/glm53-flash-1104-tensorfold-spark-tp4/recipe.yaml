@@ -9,7 +9,7 @@ metadata:
     Runs the original pinned start-tp4.sh and stop-tp4.sh of Mia's AI Lab's
     GLM-5.3-Flash 1104 recipe on the head of four 128 GB GB10 Sparks whose
     ConnectX-7 ports share one switch (TP=4, switch mode). This is the same
-    repository and TensorFold 1.1.9 native engine lineage as the two-Spark 1104
+    repository and TensorFold 1.3.0 native engine lineage as the two-Spark 1104
     recipe, saved as its own procedure so the two never share versions.
     Upstream downloads the pinned 4 bpw EXL3 checkpoint (~164 GiB) once on the
     head and serves it to the three workers over NFS (worker_weights must be
@@ -56,6 +56,10 @@ parameters:
     type: string
     minLength: 1
     description: Upstream WORKER3 (rank 3); an existing SSH alias or user@host for the cluster's fourth node, reachable noninteractively from the head agent account.
+  - name: nfs_server
+    type: string
+    minLength: 1
+    description: Fabric address of the Spark holding the one shared checkpoint and DFlash2 export. It may differ from the API head; workers mount this server read-only, without copying weights.
   - name: worker_weights
     type: enum
     enum: [nfs, check]
@@ -82,9 +86,9 @@ workloads:
       WORKER_WEIGHTS: "${setting.worker_weights}"
       MASTER_ADDR: "${cluster.node.0.fabric.node_addr}"
       SOCKET_IFNAME: "${cluster.node.0.fabric.interface}"
-      NFS_SERVER1: "${cluster.node.0.fabric.node_addr}"
-      NFS_SERVER2: "${cluster.node.0.fabric.node_addr}"
-      NFS_SERVER3: "${cluster.node.0.fabric.node_addr}"
+      NFS_SERVER1: "${setting.nfs_server}"
+      NFS_SERVER2: "${setting.nfs_server}"
+      NFS_SERVER3: "${setting.nfs_server}"
       PORT: "8888"
       HOST: "0.0.0.0"
     permissions: [host.upstream-exec]

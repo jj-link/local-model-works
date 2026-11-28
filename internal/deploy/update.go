@@ -1153,7 +1153,7 @@ func (s *Service) applyUpdateInPlace(ctx context.Context, runID string, deployme
 		RecipeDigest: targetDigest, Parameters: deployment.DeploymentPlan.Parameters,
 		Placements: planOverrides(deployment.DeploymentPlan.Placements), Variants: deployment.DeploymentPlan.Variants,
 		WorkloadIndex: &deployment.DeploymentPlan.WorkloadIndex, AcquisitionPolicy: policy,
-	}, nil, false)
+	}, map[string]bool{deployment.SourceDeploymentID: true}, false)
 	if err != nil {
 		return err
 	}

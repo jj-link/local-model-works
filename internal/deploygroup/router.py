@@ -33,6 +33,7 @@ class Backend:
         self.port = parsed.port or 80
         self.in_flight = 0
         self.healthy = True
+        self.health = None
 
     def connection(self, timeout):
         return http.client.HTTPConnection(self.host, self.port, timeout=timeout)
@@ -114,19 +115,49 @@ def health_loop(router, interval):
     while True:
         for backend in router.backends:
             ok = False
+            body = None
             try:
                 conn = backend.connection(5)
                 conn.request('GET', '/health')
                 response = conn.getresponse()
-                response.read()
+                raw = response.read()
                 ok = response.status == 200
                 conn.close()
+                if ok:
+                    try:
+                        body = json.loads(raw)
+                    except ValueError:
+                        body = None
             except OSError:
                 ok = False
             if ok != backend.healthy:
                 log('backend %s %s' % (backend.url, 'healthy' if ok else 'UNHEALTHY'))
             backend.healthy = ok
+            backend.health = body if isinstance(body, dict) else None
         time.sleep(interval)
+
+
+def combined_health(backends):
+    """The first healthy backend's /health body, with live counters and
+    batch size summed over every healthy backend, so a client of the router
+    sees the whole group as one TensorFold server."""
+    healthy = [b for b in backends if b.healthy]
+    bodies = [b.health for b in healthy if isinstance(b.health, dict)]
+    out = dict(bodies[0]) if bodies else {}
+    if bodies:
+        live = {}
+        for body in bodies:
+            for key, value in (body.get('live') or {}).items():
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    live[key] = live.get(key, 0) + value
+        if live:
+            out['live'] = live
+        sizes = [b.get('max_batch_size') for b in bodies]
+        if all(isinstance(s, int) for s in sizes):
+            out['max_batch_size'] = sum(sizes)
+    out['status'] = 'ok' if healthy else 'unavailable'
+    out['healthy_backends'] = [b.url for b in healthy]
+    return out
 
 
 def log(message):
@@ -148,8 +179,11 @@ def make_handler(router, timeout):
                 self.send_json(200, {'capacity_per_backend': router.capacity, 'backends': status})
                 return
             if self.path == '/health':
-                healthy = [b.url for b in router.backends if b.healthy]
-                self.send_json(200 if healthy else 503, {'status': 'ok' if healthy else 'unavailable', 'healthy_backends': healthy})
+                body = combined_health(router.backends)
+                self.send_json(200 if body['healthy_backends'] else 503, body)
+                return
+            if self.path == '/metrics':
+                self.send_metrics()
                 return
             # /v1/models and other reads: first healthy backend.
             self.forward(router.ranked('read'), 'read', None, 'read')
@@ -215,6 +249,47 @@ def make_handler(router, timeout):
             except (BrokenPipeError, ConnectionResetError):
                 log('client disconnected while streaming from %s' % backend.url)
                 self.close_connection = True
+
+        def send_metrics(self):
+            lines = []
+            metadata = set()
+            for backend in router.backends:
+                label = 'lmw_backend=' + json.dumps(backend.url)
+                conn = backend.connection(min(timeout, 5))
+                try:
+                    conn.request('GET', '/metrics')
+                    response = conn.getresponse()
+                    if response.status != 200:
+                        raise OSError('metrics returned HTTP %d' % response.status)
+                    body = response.read().decode()
+                except (OSError, http.client.HTTPException, UnicodeError) as exc:
+                    log('metrics from %s unavailable: %s' % (backend.url, exc))
+                    lines.append('lmw_backend_up{%s} 0' % label)
+                    continue
+                finally:
+                    conn.close()
+                lines.append('lmw_backend_up{%s} 1' % label)
+                for line in body.splitlines():
+                    if not line.strip():
+                        continue
+                    if line.startswith('#'):
+                        if line not in metadata:
+                            metadata.add(line)
+                            lines.append(line)
+                        continue
+                    end = line.rfind('}')
+                    if end >= 0:
+                        separator = '' if line[end - 1] == '{' else ','
+                        lines.append(line[:end] + separator + label + line[end:])
+                    else:
+                        name, value = line.split(None, 1)
+                        lines.append(name + '{' + label + '} ' + value)
+            data = ('\n'.join(lines) + '\n').encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/plain; version=0.0.4; charset=utf-8')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
 
         def send_json(self, status, document):
             data = json.dumps(document).encode()

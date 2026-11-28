@@ -206,6 +206,33 @@ func TestUpstreamRestartRetainsReviewedPeerInputs(t *testing.T) {
 	}
 }
 
+func TestUpstreamGroupMemberRestartsBesideItsRouter(t *testing.T) {
+	h := newUpstreamHarness(t)
+	ctx := context.Background()
+	deployment := h.createDeployment(t, "recipe-upstream", upstreamPlacements()...)
+	if _, err := h.dbh.ExecContext(ctx,
+		"INSERT INTO deployment_groups(id, name, router_node_id, router_port, desired_state) VALUES('group-1', 'glm', 'worker', 8888, 'running')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.dbh.ExecContext(ctx,
+		"INSERT INTO deployment_group_members(group_id, deployment_id, position) VALUES('group-1', ?, 0)", deployment.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.dbh.ExecContext(ctx,
+		"INSERT INTO leases(resource, owner_kind, owner_id) VALUES('port:worker:8888', 'deployment-group', 'group-1')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Stop(ctx, deployment.ID); err != nil {
+		t.Fatal(err)
+	}
+	for rank, node := range []string{"head", "worker"} {
+		h.svc.OnStateUpdate(ctx, node, &nodev1.StateUpdate{DeploymentId: deployment.ID, RunId: deployment.RunID, Rank: int32(rank), State: "missing"})
+	}
+	if _, err := h.svc.Start(ctx, deployment.ID); err != nil {
+		t.Fatalf("member refused beside its own group's router: %v", err)
+	}
+}
+
 func TestUpstreamPlanningRequiresAuthorityAndExclusiveNode(t *testing.T) {
 	h := newUpstreamHarness(t)
 	ctx := context.Background()
